@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Data Warehousing & Streaming",
+    "id": "warehouse-streaming",
+    "difficulty": "expert",
+    "description": "Redshift, Kinesis, MSK, OpenSearch. Analytical warehousing, real-time streaming, search, and aggregation patterns."
+  },
+  "questions": [
+    {
+      "id": "ws001",
+      "scenario": "A team is choosing between Amazon Redshift Serverless and Redshift provisioned (RA3) clusters. Workload: bursty BI queries (busy 9am-6pm weekdays, near-idle off-hours), unpredictable concurrency spikes, no need for fine-grained instance tuning.",
+      "question": "Select the TWO statements that are CORRECT about choosing between Redshift Serverless and Provisioned RA3 + concurrency scaling.",
+      "choices": [
+        "Provisioned clusters always cost less than Serverless because Provisioned pricing is per node-hour while Serverless adds a 50% serverless premium on top of compute",
+        "Redshift Serverless is functionally identical to Provisioned at the SQL/feature level; the only difference is billing model \u2014 choose either based on team preference",
+        "Provisioned RA3 + concurrency scaling fits predictable steady baseline with periodic spikes \u2014 concurrency scaling adds elastic capacity for read queries above the cluster's committed RPU/RCU",
+        "Redshift Serverless fits fully unpredictable / intermittent workloads where you don't want to manage a cluster \u2014 pay only for compute used during query execution, idles to near-zero between queries",
+        "Redshift Serverless does not support cross-region datashares or zero-ETL integrations; Provisioned is required for those features"
+      ],
+      "explanation": "(D) Serverless suits intermittent workloads with no cluster management. (C) Provisioned RA3 + concurrency scaling suits steady baselines with spike absorption. The choice depends on workload predictability. Wrong: (B) Workload shape matters significantly for cost \u2014 they aren't interchangeable purely on preference. (A) Provisioned isn't always cheaper \u2014 depends on utilization. (E) Serverless supports datashares and zero-ETL.",
+      "pattern": "Redshift choice: Serverless (intermittent) vs Provisioned + concurrency scaling (steady + spikes).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Redshift Serverless",
+          "url": "https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-whatis.html"
+        }
+      ],
+      "correctMulti": [
+        2,
+        3
+      ]
+    },
+    {
+      "id": "ws002",
+      "scenario": "An analytics team needs to ingest 500,000 events/second into a real-time pipeline. Events must be retained for 7 days for replay; multiple downstream consumers (Spark Streaming, Flink, Lambda) consume the same stream concurrently with independent positions.",
+      "question": "Which streaming service FITS?",
+      "choices": [
+        "Amazon Kinesis Data Streams \u2014 durable distributed log; configurable retention up to 365 days (default 24 hours); shards for partitioned ordering; supports many concurrent consumers each tracking their own position via shard iterators; Enhanced Fan-Out (EFO) provides dedicated throughput per consumer (2 MB/s/shard each)",
+        "Both A and B work; choose Kinesis for AWS-managed simplicity (no Kafka cluster sizing, integrates with all AWS streaming consumers natively, predictable per-shard pricing); choose MSK when teams have Kafka expertise, want exact-Kafka semantics, or need ecosystem compatibility (Kafka Connect, Schema Registry, KSQL)",
+        "Amazon Data Firehose \u2014 managed buffered delivery for streaming; primarily for near-real-time to S3/Redshift/OpenSearch; not designed for direct multi-consumer streaming with independent positions",
+        "Amazon Managed Streaming for Apache Kafka (MSK) \u2014 managed Apache Kafka cluster; topics with partitions, configurable retention (typically 7 days default, longer with MSK Tiered Storage); native Kafka clients work; supports many independent consumer groups; preferred when teams already have Kafka tooling and operational practices"
+      ],
+      "correct": 1,
+      "explanation": "Kinesis Data Streams vs MSK:\n\n\u2022 KINESIS DATA STREAMS: AWS-native, shard-based, retention up to 365 days, EFO for dedicated consumer throughput, integrates natively with Lambda/Firehose/Analytics. Pros: AWS-managed, simpler ops, native AWS integration. Cons: not Kafka API.\n\n\u2022 MSK: managed Apache Kafka. Topic-partition-based, full Kafka API, large ecosystem (Kafka Connect, Schema Registry, KSQL/ksqlDB), MSK Tiered Storage for long retention. Pros: Kafka compatibility, ecosystem. Cons: more cluster mgmt vs Kinesis (mitigated by MSK Serverless).\n\n\u2022 AMAZON DATA FIREHOSE: not a streaming platform \u2014 it's a delivery service that READS from Kinesis/MSK/HTTP and writes to S3/Redshift/OpenSearch with buffering and format conversion.\n\nBoth fit the requirements. Choose by Kafka-or-not. C is wrong (Firehose isn't a multi-consumer stream). A and B alone are partial; D is correctly nuanced.",
+      "pattern": "Streaming service decision: Kinesis Data Streams (AWS-native, simpler, integrates with Lambda/Firehose/Analytics) OR MSK (Kafka API, ecosystem, Tiered Storage). MSK Serverless removes most cluster management. Kinesis EFO for dedicated consumer throughput. Add Firehose for buffered delivery, Kinesis Analytics (Flink) for transformations.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Choose between Kinesis Data Streams and MSK",
+          "url": "https://docs.aws.amazon.com/streams/latest/dev/introduction.html"
+        }
+      ]
+    },
+    {
+      "id": "ws003",
+      "scenario": "A team uses Redshift with multiple BI dashboards. Some dashboards run quick queries (sub-second), some run heavy ETL queries that take 30 minutes. The heavy queries are blocking the dashboards.",
+      "question": "Select the TWO Redshift mechanisms that together isolate query workloads (mixed short ad-hoc + long ETL).",
+      "choices": [
+        "Redshift Workload Auto-Routing \u2014 Redshift has an auto-routing feature that automatically classifies queries by complexity and routes to the right queue without manual rules",
+        "Redshift Workgroups \u2014 separate workgroups per workload type provide complete isolation of query resources",
+        "Concurrency Scaling alone \u2014 Concurrency Scaling adds elastic capacity for read queries but doesn't isolate query types from each other",
+        "Query routing rules in WLM \u2014 route by query group (SET query_group=...), user, or query pattern to direct workloads to the appropriate queue",
+        "Redshift Workload Management (WLM) with multiple queues \u2014 define queues for short and long queries with separate concurrency, memory, and timeout settings"
+      ],
+      "explanation": "(E) WLM queues are the workload isolation primitive. (D) WLM routing rules direct queries to the right queue. Together they implement workload isolation. Wrong: (A) 'Workload Auto-Routing' isn't a real feature \u2014 auto WLM exists but doesn't auto-route by complexity in the way described. (C) Concurrency Scaling is read elasticity, not isolation. (B) Workgroups exist in Redshift Serverless context but aren't the isolation primitive for provisioned clusters.",
+      "pattern": "Redshift workload isolation = WLM queues + routing rules.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Redshift Workload Management",
+          "url": "https://docs.aws.amazon.com/redshift/latest/dg/cm-c-implementing-workload-management.html"
+        }
+      ],
+      "correctMulti": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "ws004",
+      "scenario": "A team needs to materialize streaming data into Amazon OpenSearch in near-real-time for log analytics dashboards. The source is application logs flowing into Kinesis Data Streams.",
+      "question": "Select the TWO valid architectures.",
+      "choices": [
+        "Kinesis Data Streams \u2192 Direct Kinesis-to-OpenSearch ingestion plugin in OpenSearch \u2014 OpenSearch Service includes a managed plugin that pulls from Kinesis without intermediate services",
+        "Kinesis Data Streams \u2192 Amazon EMR Spark Streaming \u2192 OpenSearch \u2014 only EMR-based pipelines support OpenSearch indexing because Firehose's OpenSearch integration was deprecated",
+        "Kinesis Data Streams \u2192 Amazon Data Firehose with OpenSearch destination \u2014 Firehose buffers, optionally transforms via Lambda, indexes into OpenSearch on the configured schedule (60s default)",
+        "Kinesis Data Streams \u2192 Lambda consumer (using event-source mapping) \u2192 OpenSearch bulk-index API \u2014 gives full control over transformation, error handling, retry semantics; preferred when you need custom processing logic",
+        "Use AWS Glue Streaming ETL with the OpenSearch native sink \u2014 Glue is the only managed AWS service for streaming-to-OpenSearch with schema enforcement"
+      ],
+      "correctMulti": [
+        2,
+        3
+      ],
+      "explanation": "Kinesis-to-OpenSearch valid patterns:\n\u2022 FIREHOSE \u2192 OPENSEARCH: managed delivery; configure source as Kinesis Data Stream, destination OpenSearch domain; buffer size + interval; optional Lambda transformation; built-in retry + S3 backup for failures. Most operationally simple.\n\u2022 LAMBDA CONSUMER \u2192 BULK API: Lambda triggered by Kinesis event source; processes batch, calls OpenSearch _bulk endpoint; full control over transformation, error handling, dead-letter, parallelism. More code; more flexibility.\n\u2022 MSK CONNECT (if MSK source instead of Kinesis): OpenSearch sink connector for Kafka.\n\u2022 OPENSEARCH INGESTION PIPELINES: managed pipelines for ingest from Kinesis/MSK/S3/HTTP with built-in transformations.\n\nC is wrong: Firehose-to-OpenSearch is fully supported. D is fabricated. E: Glue Streaming ETL exists but isn't the canonical path for log indexing into OpenSearch (more for ETL into Catalog/S3).",
+      "pattern": "Streaming-to-OpenSearch: Firehose for managed simple; Lambda for custom; OpenSearch Ingestion Pipelines for ingest-only patterns; MSK Connect for Kafka-native shops. Pair with: index lifecycle management (ILM) for retention, OpenSearch Dashboards for visualization, alerting plugin for thresholds.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Firehose to OpenSearch",
+          "url": "https://docs.aws.amazon.com/firehose/latest/dev/create-destination.html#create-destination-elasticsearch"
+        }
+      ]
+    },
+    {
+      "id": "ws005",
+      "scenario": "A company's Redshift cluster is approaching storage capacity. Heavy historical data is queried infrequently. They want to keep all data queryable while reducing storage cost.",
+      "question": "Which Redshift feature SEPARATES hot/cold storage?",
+      "choices": [
+        "Move all data to OpenSearch \u2014 OpenSearch is cheaper than Redshift and provides equivalent SQL analytical capabilities for cold data because OpenSearch's columnar storage backend matches Redshift's analytical query patterns. The migration eliminates the cluster cost entirely while preserving the team's SQL workflow",
+        "Configure Redshift's auto-vacuum process to compact cold data into 1/10th its size; vacuum auto-compacts blocks below a configurable access-frequency threshold. The threshold-based compaction means rarely-accessed blocks are held in a denser format that requires explicit decompression on access, providing the cold-storage cost reduction",
+        "Redshift Spectrum \u2014 query data in S3 (Parquet, ORC, JSON, CSV, Iceberg) directly from Redshift SQL via external tables; combine with internal Redshift tables in joins; offload cold/historical data to S3 (cheaper) while keeping hot data in cluster storage. RA3 instance types ALSO automatically tier cold blocks to managed storage in the background, so they scale storage independent of compute",
+        "Redshift Workload Management storage tier \u2014 WLM has a CARBONIZE_COLD_DATA action that automatically moves rarely-queried tables to S3 within Redshift's managed storage layer. The CARBONIZE action runs as a background WLM operation and the moved tables remain queryable through standard SQL with transparent re-fetch on access"
+      ],
+      "correct": 2,
+      "explanation": "Redshift hot/cold storage separation:\n\u2022 REDSHIFT SPECTRUM: external tables pointing to S3 data (Parquet, ORC, etc.); query via Redshift SQL; combine with internal tables in JOIN/UNION queries; pay per-query (TB scanned). Cold data lives cheaply in S3; query when needed.\n\u2022 RA3 INSTANCE TYPES with managed storage: storage scales separately from compute; Redshift automatically tiers cold blocks to a managed S3-backed layer transparently. From the user's perspective, storage just scales without cluster resize.\n\u2022 ICEBERG external tables: query Iceberg tables in S3 from Redshift Spectrum.\n\nB describes fabricated WLM behavior. C: OpenSearch is for log/text analytics, not warehousing replacement. D: vacuum reorganizes storage but doesn't tier to cheaper storage.",
+      "pattern": "Redshift storage tiers: hot data in RA3 local cache (fast); warm data in RA3 managed storage (auto-tiered, scales separately); cold data in S3 via Spectrum (cheapest, query-on-demand). Use Auto-copy from S3 for ELT into Redshift. Materialized views for repeated query acceleration. Iceberg external tables for modern lake.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Redshift Spectrum",
+          "url": "https://docs.aws.amazon.com/redshift/latest/dg/c-using-spectrum.html"
+        }
+      ]
+    },
+    {
+      "id": "ws006",
+      "scenario": "A streaming application processes orders from Kinesis Data Streams. Each order has an order_id; the application must process all events for the same order_id IN ORDER. There are millions of distinct order_ids.",
+      "question": "Which Kinesis configuration ENSURES per-key ordering?",
+      "choices": [
+        "Configure Kinesis with the OrderingMode=STRICT setting on the stream \u2014 strict ordering guarantees global ordering across all shards regardless of partition key, by serializing all shard reads through a coordinator process at the consumer side. Suitable when total ordering is required",
+        "Use a single shard for the entire stream \u2014 single-shard streams guarantee global ordering at the cost of throughput limits. The Kinesis 1MB/s and 1000 records/s per-shard ceiling becomes the stream-wide ceiling, but order is preserved across all events end-to-end",
+        "Use the order_id as the PARTITION KEY when writing to Kinesis \u2014 Kinesis hashes the partition key to a specific shard; all events with the same partition key go to the same shard; consumers process within a shard in order. Different order_ids spread across shards for parallelism",
+        "Order is impossible in Kinesis Data Streams; for ordered processing, use Amazon SQS FIFO queues which guarantee message order via message group IDs. The Kinesis architecture intentionally trades ordering for throughput, so SQS FIFO is the only AWS option for strict ordering"
+      ],
+      "correct": 2,
+      "explanation": "Kinesis ordering model:\n\u2022 PARTITION KEY: every record has a partition key (string). Kinesis MD5-hashes the key and routes to a specific shard based on the hash.\n\u2022 SHARD ORDERING: within a shard, records are strictly ordered (by sequence number).\n\u2022 ACROSS SHARDS: no global ordering (parallel by design).\n\u2022 PATTERN: use a partition key that groups related events (e.g., order_id, user_id, device_id). All events for that key land on the same shard, processed in order. Different keys spread across shards for throughput.\n\u2022 HOT KEYS: very-high-volume keys can saturate a single shard. Mitigate via composite partition key (order_id + bucket-suffix to spread).\n\u2022 EXPLICIT HASH KEY: rare; manual override for direct shard targeting.\n\nB is fabricated. C: single-shard limits to 1 MB/s in, 2 MB/s out \u2014 too slow for most use cases. D is wrong: Kinesis supports per-key ordering via partition key.",
+      "pattern": "Streaming ordering: Kinesis partition key for per-key order; SQS FIFO with MessageGroupId for per-group order; Kafka with key for per-partition order. Choose key carefully to avoid hot shards/partitions. For exactly-once, layer idempotent processing on the consumer side (Kinesis is at-least-once delivery; consumers may see duplicates).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Kinesis partitioning",
+          "url": "https://docs.aws.amazon.com/streams/latest/dev/key-concepts.html"
+        }
+      ]
+    },
+    {
+      "id": "ws007",
+      "scenario": "A company's OpenSearch domain has 50 TB of indexed log data. The team wants to retire data older than 90 days but keep some critical log indices for 1 year. They want this automated.",
+      "question": "Which OpenSearch feature AUTOMATES retention?",
+      "choices": [
+        "Configure S3 Lifecycle policies on OpenSearch's underlying storage \u2014 S3 lifecycle automatically retires OpenSearch indices based on prefix age because the indices are stored as S3 objects and the lifecycle policy applies to them like any other object. The 90-day age trigger transitions or deletes the underlying index files automatically",
+        "OpenSearch lifecycle hooks via Lambda \u2014 write a Lambda that polls index ages daily and deletes/transitions them as appropriate; ISM is deprecated in OpenSearch in favor of the Lambda pattern. The Lambda approach gives full programming flexibility for the lifecycle logic and integrates with cluster-state inspection more cleanly than ISM",
+        "OpenSearch Index Templates with the retention parameter \u2014 set retention=90d in the index template and OpenSearch automatically deletes matching indices when their age exceeds 90 days. The retention parameter on index templates is the modern, declarative way to handle index lifecycle without external orchestration",
+        "Index State Management (ISM) policies \u2014 define lifecycle policies in OpenSearch with state transitions: hot (active writes) \u2192 warm (read-only, lower-cost UltraWarm tier) \u2192 cold (offline storage on S3, queryable via Cold Storage tier) \u2192 delete; transition criteria based on age, size, or doc count; per-index-pattern policy assignment"
+      ],
+      "correct": 3,
+      "explanation": "OpenSearch Index State Management (ISM):\n\u2022 Open-source plugin (in OpenSearch and Amazon OpenSearch Service).\n\u2022 POLICIES: defined as JSON documents with states and transitions.\n\u2022 STATES: hot, warm (UltraWarm \u2014 lower-cost storage tier in Amazon OpenSearch Service), cold (S3-backed offline tier), delete.\n\u2022 TRANSITIONS: time-based (e.g., 7 days), size-based, doc-count-based.\n\u2022 ASSIGNMENT: ism_policy parameter on index; or applied to index patterns via templates.\n\u2022 AMAZON OPENSEARCH-SPECIFIC tiers: UltraWarm (read-only, half the cost of hot), Cold (S3-backed offline, query by attaching to UltraWarm temporarily).\n\nB is wrong (ISM is supported and recommended). C: S3 lifecycle doesn't manage OpenSearch indices. D: index templates handle settings, not retention automation.",
+      "pattern": "OpenSearch retention: ISM policies for hot\u2192warm\u2192cold\u2192delete. UltraWarm for older queryable but rare-access. Cold for long-term archive (queryable on attach). Combine with rollover indices for time-series. Snapshot to S3 for backup. Reindex API for occasional restructuring.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "OpenSearch Index State Management",
+          "url": "https://docs.aws.amazon.com/opensearch-service/latest/developerguide/ism.html"
+        }
+      ]
+    },
+    {
+      "id": "ws008",
+      "scenario": "A team uses Amazon Redshift with frequent updates to dimension tables (slowly-changing dimensions). They notice query performance degradation and high VACUUM/ANALYZE overhead.",
+      "question": "Which Redshift maintenance practices KEEP performance steady?",
+      "choices": [
+        "Disable auto-vacuum and run manual VACUUM weekly \u2014 manual VACUUM during off-hours is more efficient than automatic because the cluster is idle and the operation runs at maximum I/O bandwidth. Auto-vacuum interleaves with workload and can degrade query performance during peak hours",
+        "Enable Redshift's auto-rebuild feature \u2014 auto-rebuild recreates tables from scratch every 24 hours, eliminating fragmentation by re-COPY-ing the data with optimal sort order and distribution. Configure via the cluster parameter group; the rebuild runs during the configured maintenance window",
+        "Auto-vacuum and auto-analyze (enabled by default in modern Redshift) handle most maintenance; for high-update workloads, also set DISTSTYLE and SORTKEY appropriately (KEY/EVEN/ALL distribution + appropriate sort columns); use DELETE+INSERT or MERGE patterns for dimension updates rather than UPDATE in place; keep table sizes appropriate; monitor STL_*/SVV_* system tables for metric trends",
+        "Move all dimension tables to Redshift Spectrum (S3-backed) \u2014 external tables don't require VACUUM and have constant performance because they're scanned at query time without index or sort maintenance. Combined with Parquet format and partitioning, Spectrum eliminates the maintenance burden"
+      ],
+      "correct": 2,
+      "explanation": "Redshift maintenance for high-update workloads:\n\u2022 AUTO VACUUM: reclaims space from deleted/updated rows, sorts unsorted regions. Default enabled. Modern Redshift handles most cases automatically.\n\u2022 AUTO ANALYZE: updates statistics for query planner. Default enabled.\n\u2022 DISTSTYLE: KEY (rows distributed by hash of column), EVEN (round-robin), ALL (small tables replicated to every node), AUTO (Redshift chooses).\n\u2022 SORTKEY: physical row order; queries that filter on sort key benefit from zone maps. Compound vs interleaved depending on query patterns.\n\u2022 MERGE statement (Redshift, since 2024) for upserts; or DELETE+INSERT pattern.\n\u2022 MONITORING: STL_* (logs) and SVV_* (system views); query SVV_TABLE_INFO for table health.\n\nB: auto-vacuum is generally better. C: dimensions in Spectrum is unusual \u2014 joins against external tables are slower. D: auto-rebuild isn't a feature.",
+      "pattern": "Redshift performance hygiene: auto-vacuum + auto-analyze (defaults), choose DISTKEY/SORTKEY based on join/filter patterns, MERGE for upserts, ANALYZE COMPRESSION for column encoding, EXPLAIN before deploying new queries, materialized views for repeated patterns. Monitor with Redshift Advisor recommendations.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Redshift table design and maintenance",
+          "url": "https://docs.aws.amazon.com/redshift/latest/dg/c_designing-tables-best-practices.html"
+        }
+      ]
+    },
+    {
+      "id": "ws009",
+      "scenario": "A team runs Apache Kafka producers and consumers. They want a managed Kafka service on AWS with the option to use serverless instead of provisioning brokers.",
+      "question": "Which AWS service FITS, and what are the deployment options?",
+      "choices": [
+        "Amazon MSK supports only provisioned mode where you size brokers explicitly; for serverless Kafka, deploy Apache Kafka on Lambda using the kafka-on-lambda framework, which runs the Kafka broker process inside a Lambda execution environment for sub-second auto-scaling",
+        "Amazon EKS with Strimzi operator deploying self-managed Kafka \u2014 this is the AWS-recommended path for managed Kafka because MSK has been deprecated in favor of customer-managed Kafka on EKS. Strimzi provides Kubernetes-native Kafka with operator-driven scaling and updates",
+        "Amazon MSK (Managed Streaming for Apache Kafka) \u2014 two deployment modes: PROVISIONED (you choose broker count, instance type, EBS storage; tune for throughput; long-term reservations available) and SERVERLESS (auto-scaling, pay per use, simpler \u2014 best for variable load); MSK Connect for managed Kafka Connect; MSK Tiered Storage for low-cost long retention",
+        "Amazon Kinesis Data Streams with the Kafka-API compatibility layer enabled \u2014 Kinesis becomes a drop-in Kafka replacement when the kafka-api flag is set on the stream. Existing Kafka clients connect to Kinesis bootstrap brokers and operate as if Kinesis were native Kafka"
+      ],
+      "correct": 2,
+      "explanation": "Amazon MSK options:\n\u2022 MSK PROVISIONED: choose broker count, instance type (e.g., m7g.large), EBS storage. You tune for throughput. Pay per broker-hour + EBS + transfer. Best for predictable, high-throughput workloads. Reserved Instances available.\n\u2022 MSK SERVERLESS: auto-scaling cluster; pay per byte ingested + retained + per partition-hour. Simpler ops; best for variable workloads or new use cases.\n\u2022 MSK CONNECT: managed Kafka Connect (sources, sinks). For native Kafka ecosystem ETL.\n\u2022 MSK TIERED STORAGE: long retention (months/years) at lower cost; older segments stored in tiered backend (effectively S3-class).\n\u2022 AUTHENTICATION: SASL/SCRAM, IAM (recommended for AWS-native auth), TLS mutual.\n\nB, C, D have factual errors. MSK is not deprecated; both modes are GA.",
+      "pattern": "Kafka on AWS: MSK Serverless (variable load, simpler) > MSK Provisioned (predictable, throughput-tunable) > Self-managed on EC2/EKS (only when MSK doesn't fit; rare). Pair with: MSK Connect for connectors, Tiered Storage for retention, IAM auth for AWS-native security, Schema Registry on AWS Glue.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon MSK",
+          "url": "https://docs.aws.amazon.com/msk/latest/developerguide/what-is-msk.html"
+        }
+      ]
+    },
+    {
+      "id": "ws010",
+      "scenario": "A team's Redshift cluster needs to share data with another Redshift cluster in a different account (an analytics partner). They want the partner to query the data live, no copying.",
+      "question": "Which Redshift feature ENABLES cross-account live data sharing?",
+      "choices": [
+        "Redshift Spectrum cross-account \u2014 register the producer's Redshift cluster as an external schema in the consumer's cluster; queries flow live across accounts via the Spectrum query path. The cross-account Spectrum integration uses IAM role assumption to access the producer's data files directly, eliminating the data-copy step",
+        "AWS Database Migration Service (DMS) continuous replication from producer to consumer \u2014 DMS replicates Redshift data live; the consumer queries the local copy without needing producer access. The DMS task captures Redshift changes via the cluster's WAL-equivalent and applies them to the consumer's cluster within seconds",
+        "Redshift Data API cross-account \u2014 consumer's applications use Redshift Data API to query the producer's cluster directly via cross-account IAM role assumption; no datashare needed. The Data API's HTTP-based query model supports cross-account roles natively, providing live access without the datashare configuration overhead",
+        "Redshift Data Sharing (datashares) \u2014 producer cluster creates a datashare with specific schemas/tables; grants access to consumer accounts; consumer creates a database from the share and queries the producer's data live (no copy); works across accounts and across regions; permissions enforced at query time. Compatible with AWS Lake Formation for governance integration"
+      ],
+      "correct": 3,
+      "explanation": "Redshift Data Sharing:\n\u2022 PRODUCER cluster creates a DATASHARE object with specified schemas/tables.\n\u2022 Granted to CONSUMER cluster (same account, cross-account, or cross-region).\n\u2022 Consumer cluster creates a DATABASE FROM DATASHARE \u2014 queries through this database read live from producer's storage; no data copy.\n\u2022 PERMISSIONS: producer controls; consumer accesses through the granted datashare.\n\u2022 CROSS-ACCOUNT: producer authorizes consumer's account ID; consumer associates the datashare; create database from it.\n\u2022 INTEGRATION: Lake Formation can broker datashares for unified governance with S3-based shares.\n\u2022 REQUIREMENTS: producer must be RA3 (managed storage); consumer must be RA3.\n\nB: Spectrum is for S3 data, not Redshift-to-Redshift. C: Data API is for query execution from outside, not data sharing. D: DMS replicates (copies) data, opposite of live sharing.",
+      "pattern": "Redshift cross-cluster sharing: datashares for live read-only access (no copy). Use cross-account auth + consumer-side database creation. Integrate with Lake Formation for unified governance. For DR or read-replica patterns, use cross-region snapshot replication or Multi-AZ. For lake-style: data in S3 + Redshift Spectrum + Lake Formation.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Redshift Data Sharing",
+          "url": "https://docs.aws.amazon.com/redshift/latest/dg/datashare-overview.html"
+        }
+      ]
+    },
+    {
+      "id": "ws011",
+      "scenario": "A real-time fraud detection system needs to: read from Kinesis Data Streams, maintain stateful aggregates over 1-minute windows (e.g., transaction count per user), detect anomalies, and produce results back to Kinesis.",
+      "question": "Select the TWO Managed Service for Apache Flink capabilities for stateful stream processing.",
+      "choices": [
+        "Exactly-once semantics with savepoints \u2014 Flink's checkpoint/savepoint model ensures every event is processed exactly once even across job restarts and operator updates",
+        "Stateless transformation only \u2014 Flink's managed runtime is optimized for stateless transformations; stateful processing requires self-hosted Flink",
+        "At-most-once semantics by default \u2014 Flink prioritizes throughput over duplicate processing; for exactly-once, customers must self-manage checkpoint state",
+        "Stateful operations (windows: tumbling, sliding, session; aggregations across window state) with managed checkpoint storage in S3 for fault tolerance",
+        "DynamoDB-backed state store \u2014 Flink writes all stateful operator state to DynamoDB on every event for guaranteed durability"
+      ],
+      "explanation": "(D) Stateful windowed operations with managed checkpointing is core Flink. (A) Exactly-once via savepoints is the canonical Flink delivery semantics. Wrong: (C) Flink defaults to exactly-once, not at-most-once. (B) Managed Flink supports stateful processing fully. (E) Flink's state is in RocksDB by default, not DynamoDB.",
+      "pattern": "Managed Flink stateful = windowed operations + exactly-once via checkpoints/savepoints.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Managed Service for Apache Flink",
+          "url": "https://docs.aws.amazon.com/managed-flink/latest/java/what-is.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "ws012",
+      "scenario": "An e-commerce site uses OpenSearch for product search. They want to handle 10,000 search queries/sec with sub-100ms latency, plus aggregations for category facets.",
+      "question": "Select the TWO design choices that DELIVER scale.",
+      "choices": [
+        "Disable replicas to maximize indexing throughput \u2014 replicas double storage cost without contributing to search performance",
+        "Use UltraWarm or Cold storage for the product catalog \u2014 UltraWarm provides higher search throughput than hot tier because of optimized read-path caching",
+        "Provision an OpenSearch domain with sufficient data nodes (and dedicated master nodes for cluster stability); shard the product index appropriately (one primary shard per ~30-50GB of data, with 1-2 replicas for read scaling and HA); use Auto-Tune for ongoing capacity recommendations",
+        "Single-AZ deployment with all nodes in one AZ \u2014 single-AZ provides lower inter-node latency and faster query response than Multi-AZ, with negligible availability risk for search workloads",
+        "Use OpenSearch Serverless \u2014 auto-scales for unpredictable search loads, with separate compute units for indexing and search; eliminates manual sizing for variable traffic patterns"
+      ],
+      "correctMulti": [
+        2,
+        4
+      ],
+      "explanation": "Scaling OpenSearch for high-QPS search:\n\u2022 PROPER SIZING: data nodes for storage + query throughput; dedicated MASTER nodes (3 for HA quorum, off the data nodes) for cluster stability under load. Shard sizing: 30-50GB per primary shard typical; 1-2 replicas for read scaling AND HA.\n\u2022 OPENSEARCH SERVERLESS: auto-scaling, separate indexing and search compute units; pay per OCU. Best for unpredictable load. Trade-off: less feature surface than provisioned (e.g., some plugins, ISM not all features).\n\u2022 MULTI-AZ: provisioned domains should be Multi-AZ (3 AZs preferred) for HA. Performance impact is minor; availability win is significant.\n\u2022 AUTO-TUNE: AWS-managed recommendations for shard sizing, JVM heap, etc.\n\nB: UltraWarm is for COLDER queryable data, NOT for hot high-QPS search. D: single-AZ is lower availability with marginal latency benefit. E: replicas DO contribute to search throughput (queries can hit replica or primary).",
+      "pattern": "OpenSearch sizing: data nodes for storage + query (estimate via AWS sizing guide), dedicated master nodes (3, m6g.large+), Multi-AZ, replica count 1-2. UltraWarm for warm read-only data. Cold for archives. Auto-Tune. OpenSearch Serverless for unpredictable load. Search-specific tuning: query rewrites, custom analyzers, k-NN for vector search.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "OpenSearch sizing",
+          "url": "https://docs.aws.amazon.com/opensearch-service/latest/developerguide/sizing-domains.html"
+        }
+      ]
+    },
+    {
+      "id": "ws013",
+      "scenario": "A team's OpenSearch cluster is being targeted by user queries that are extremely expensive (deep aggregations, large _msearch). The cluster is occasionally OOM-crashing.",
+      "question": "Which OpenSearch features PROTECT against expensive queries?",
+      "choices": [
+        "Disable aggregations entirely \u2014 aggregations are the only source of OOM in OpenSearch; without aggregations, the cluster cannot OOM because the heap usage is bounded by the document size. Search-only queries have predictable memory consumption",
+        "Increase JVM heap to 64GB+ on every data node \u2014 larger heap eliminates OOM risk regardless of query complexity because JVM garbage collection scales linearly with heap size. The OpenSearch documentation explicitly supports this configuration for query-heavy workloads",
+        "Use OpenSearch's built-in query firewall feature to auto-block expensive queries \u2014 the firewall analyzes the query plan and rejects those exceeding a complexity threshold. Configure thresholds per index pattern via the cluster setting search.firewall.complexity_limit",
+        "Search backpressure (OpenSearch's built-in mechanism to reject queries when cluster is overloaded), search request memory tracker, slow log for diagnostics, JVM heap tuning, query timeouts (set in client or via index.search.slowlog), and request body size limits; for client-facing queries, an API Gateway/Lambda fronting layer with rate limiting and query allow-listing adds defense"
+      ],
+      "correct": 3,
+      "explanation": "OpenSearch protection layers:\n\u2022 SEARCH BACKPRESSURE: built-in (since 2.0+); rejects queries when cluster resource pressure exceeds thresholds.\n\u2022 SEARCH REQUEST MEMORY TRACKER: tracks per-request memory usage; aborts queries exceeding limit.\n\u2022 SLOW LOG: index.search.slowlog and indexing slowlog identify problematic queries for tuning.\n\u2022 QUERY TIMEOUTS: timeout parameter in search requests; cluster-wide timeout setting.\n\u2022 REQUEST SIZE LIMITS: http.max_content_length, msearch limits.\n\u2022 JVM HEAP: typically capped at 50% of node memory, max 32GB (compressed oops boundary). More than 32GB doesn't help unless using G1 GC tuned.\n\u2022 FRONTING LAYER: API Gateway or Lambda fronting OpenSearch for rate limiting, query allow-listing, response caching.\n\nB: heap > 32GB usually doesn't help due to compressed-oops; OOM is about query memory not heap size. C is fabricated. D over-restricts.",
+      "pattern": "OpenSearch resilience: backpressure + memory tracker + slow log + query timeouts + heap right-sized + fronting layer for rate limit. For client query control: API Gateway/Lambda authorize layer can validate, rate-limit, cache. Multi-AZ + replicas for HA. Snapshot to S3 for DR. Index lifecycle for retention.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "OpenSearch search backpressure",
+          "url": "https://docs.aws.amazon.com/opensearch-service/latest/developerguide/managedomains-search-backpressure.html"
+        }
+      ]
+    },
+    {
+      "id": "ws014",
+      "scenario": "A team needs to combine streaming data (Kinesis) with reference data (DynamoDB) in real-time for enrichment. Each Kinesis event needs to look up corresponding DynamoDB records.",
+      "question": "Select the TWO design choices for low-latency streaming enrichment with reference-data lookup.",
+      "choices": [
+        "Run all enrichment in OpenSearch \u2014 index DynamoDB data into OpenSearch and let Kinesis push streaming events; OpenSearch joins them at query time",
+        "Use AWS Glue Streaming ETL with Glue Catalog as the reference store \u2014 Glue Catalog automatically caches DynamoDB tables for streaming joins",
+        "Lambda triggered by Kinesis with DynamoDB SDK calls + DAX caching \u2014 simpler alternative to Flink for stateless enrichment use cases that don't need windowed state",
+        "Managed Service for Apache Flink with the AsyncIO operator \u2014 Flink async-fetches DynamoDB records (with DAX caching for hot keys) and enriches events while preserving stream state for windowed aggregations",
+        "Amazon Kinesis Data Streams with the EnrichWithReference feature \u2014 built-in DynamoDB lookup at ingest time, no consumer needed"
+      ],
+      "explanation": "(D) Flink AsyncIO is the canonical pattern for stateful enrichment with low-latency lookups. (C) Lambda + DynamoDB + DAX is the simpler stateless alternative \u2014 both are valid AWS patterns depending on whether windowed state is needed. Wrong: (B) Glue Catalog doesn't cache DynamoDB tables for streaming joins. (E) The 'EnrichWithReference' feature doesn't exist. (A) OpenSearch isn't a streaming enrichment platform.",
+      "pattern": "Streaming enrichment: Flink AsyncIO (stateful) or Lambda + DynamoDB + DAX (stateless).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Flink Async I/O",
+          "url": "https://nightlies.apache.org/flink/flink-docs-stable/docs/dev/datastream/operators/asyncio/"
+        }
+      ],
+      "correctMulti": [
+        2,
+        3
+      ]
+    },
+    {
+      "id": "ws015",
+      "scenario": "A team needs analytical queries on 10 PB of data in S3 with predictable performance. They evaluate Athena vs Redshift Spectrum.",
+      "question": "Which guidance is CORRECT?",
+      "choices": [
+        "Redshift Spectrum scans S3 faster than Athena because it uses Redshift's optimized S3 read path that supports parallel S3 scans across the cluster's leader and compute nodes. Athena should not be used for production workloads above 1 TB scan size due to its single-node scan architecture",
+        "Athena is being deprecated in favor of Redshift Spectrum; AWS recommends migration before the announced 2026 EOL. New analytical workloads should standardize on Redshift Spectrum to avoid the migration debt that Athena workloads will face after the deprecation timeline completes",
+        "Athena is serverless and pay-per-scan \u2014 best for ad-hoc/variable workloads; Redshift Spectrum requires a Redshift cluster, integrates with Redshift internal tables for joins, and gives predictable performance via cluster sizing \u2014 better for steady analytical workloads that mix S3 with warehouse queries",
+        "Athena and Redshift Spectrum are functionally identical query engines under the hood; choose between them based on regional availability \u2014 some regions support only one or the other. The query syntax, performance, and cost are identical at steady-state"
+      ],
+      "correct": 2,
+      "explanation": "Athena vs Redshift Spectrum:\n\u2022 ATHENA: serverless query engine over S3 (Trino-based). Pay per TB scanned. No cluster. Concurrency limits per workgroup but flexible. Best for: ad-hoc queries, variable load, no warehouse needed.\n\u2022 REDSHIFT SPECTRUM: external tables in Redshift cluster querying S3. Requires Redshift cluster (Provisioned or Serverless). Pay per TB scanned + Redshift cluster cost. Integrates with Redshift internal tables (joins). Best for: workloads that combine warehouse and lake data, predictable performance from cluster sizing.\n\u2022 REDSHIFT AUTO-COPY: automatically loads new S3 data into Redshift internal tables on file arrival. Best when hottest data benefits from being in cluster storage.\n\nFor 10 PB ad-hoc: probably Athena. For mixed warehouse+lake with steady load: Redshift Spectrum. Both share the same Glue Catalog tables.\n\nB, C, D have factual errors.",
+      "pattern": "Lakehouse query engines: Athena (serverless, ad-hoc) > Redshift Spectrum (cluster-attached, mixed warehouse+lake) > EMR Spark (heavy ETL on lake) > Trino on EMR (open-source self-managed). Choose by use case + cost predictability needs. All share Glue Catalog tables.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Athena vs Redshift Spectrum",
+          "url": "https://docs.aws.amazon.com/redshift/latest/dg/c-using-spectrum.html"
+        }
+      ]
+    },
+    {
+      "id": "ws016",
+      "scenario": "A team wants to enable change data capture (CDC) from their Aurora PostgreSQL into a Kinesis stream for downstream real-time analytics. They want minimal latency and managed operation.",
+      "question": "Which AWS service FITS?",
+      "choices": [
+        "AWS Database Migration Service (DMS) with continuous replication mode \u2014 DMS reads Aurora's logical replication slot (PostgreSQL) and writes change events to Kinesis Data Streams; supports filtering, transformation, and table mapping; managed; near-real-time (seconds latency); alternative: Aurora-to-Redshift zero-ETL for direct warehouse landing (no Kinesis hop)",
+        "Aurora-Kinesis native bridge \u2014 Aurora has a built-in Kinesis publisher that streams changes when the kinesis_stream parameter is configured on the cluster. The cluster's binary log is published to Kinesis directly, with no DMS or other intermediate service required",
+        "AWS Lambda triggered by Aurora Database Activity Streams \u2014 DAS captures every database operation and Lambda forwards the events to Kinesis. The DAS event stream is published to a Kinesis stream natively, and Lambda consumes from there with the appropriate transformation logic",
+        "Amazon EventBridge with the Aurora-CDC integration \u2014 EventBridge captures Aurora changes natively via the rds.dataapi.cdc event source and delivers to Kinesis without intermediate services. Configure the EventBridge rule with the Aurora cluster as the event source"
+      ],
+      "correct": 0,
+      "explanation": "Aurora CDC options:\n\u2022 AWS DMS: continuous replication. Source: Aurora MySQL/PostgreSQL. Target: Kinesis Data Streams (and many others \u2014 S3, Redshift, Kafka, OpenSearch). Reads from binlog (MySQL) or logical replication slot (PostgreSQL). Filters, transformations via DMS task config. Managed.\n\u2022 AURORA-TO-REDSHIFT ZERO-ETL: direct managed replication into Redshift; no Kinesis hop; for warehouse-only target.\n\u2022 AURORA-TO-DYNAMODB / OPENSEARCH ZERO-ETL: similar managed integrations growing.\n\u2022 KINESIS CDC NATIVE: not a built-in Aurora feature.\n\u2022 DEBEZIUM ON MSK CONNECT: open-source CDC connector for Kafka ecosystem; works on MSK Connect.\n\nB: Database Activity Streams (DAS) is for security audit, not CDC for analytics. C: EventBridge isn't an Aurora-CDC source. D is fabricated.",
+      "pattern": "CDC on AWS: DMS (broad source/target support, managed, recommended), Aurora zero-ETL (direct to Redshift/DynamoDB/OpenSearch, simpler when target fits), Debezium on MSK Connect (Kafka ecosystem). For change events to Kinesis, DMS is canonical. For analytical warehousing, zero-ETL is simpler.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DMS to Kinesis target",
+          "url": "https://docs.aws.amazon.com/dms/latest/userguide/CHAP_Target.Kinesis.html"
+        }
+      ]
+    },
+    {
+      "id": "ws017",
+      "scenario": "A team wants to query semi-structured JSON data (variable schemas) in Redshift without flattening all fields into columns first.",
+      "question": "Which Redshift feature SUPPORTS native semi-structured queries?",
+      "choices": [
+        "Redshift JSON_EXTRACT_PATH function on VARCHAR columns \u2014 extracts paths from JSON strings stored as VARCHAR. This is the only way to query semi-structured data in Redshift because JSON_EXTRACT_PATH parses the string at query time and returns the path value",
+        "Redshift SUPER data type \u2014 stores JSON-like data natively; query with PartiQL (SQL-superset that supports paths into nested data, e.g., data.user.email); auto-shred JSON on ingest with COPY's FORMAT JSON; supports JSON arrays and nested objects without schema-on-read flattening",
+        "Redshift requires flattening JSON to a wide-column table before query; use AWS Glue ETL to flatten and load the result. The flattening step pre-computes path-to-column mappings, producing a relational schema that Redshift's columnar storage can handle efficiently",
+        "Redshift external tables only \u2014 semi-structured data must be queried via Athena over S3; Redshift internal tables don't support JSON because the columnar storage format requires a fixed schema. External tables read JSON from S3 directly without schema flattening"
+      ],
+      "correct": 1,
+      "explanation": "Redshift SUPER type + PartiQL:\n\u2022 SUPER: native semi-structured data type (since 2020+).\n\u2022 PARTIQL: SQL-superset query language supporting paths into nested data (data.user.email, data.items[0].price, etc.).\n\u2022 INGEST: COPY with FORMAT JSON 'auto' or 'noshred' shreds JSON into SUPER columns.\n\u2022 QUERY: standard SQL with PartiQL extensions for nested access; supports unnesting via FROM data AS d, d.items AS i.\n\u2022 STORAGE: SUPER is columnar-encoded; supports compression.\n\nB: JSON_EXTRACT_PATH on VARCHAR works but is less efficient than SUPER. C: Redshift internal tables DO support semi-structured. D: flattening isn't required.",
+      "pattern": "Semi-structured analytics: Redshift SUPER + PartiQL (in-warehouse), Athena STRUCT/MAP/ARRAY (lake), DynamoDB Document Store (operational), OpenSearch (search/analytics). For full-fidelity nested data in warehouse, SUPER. For analytics over JSON in lake, Iceberg with nested types. Glue Crawler discovers nested schemas.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Redshift SUPER data type",
+          "url": "https://docs.aws.amazon.com/redshift/latest/dg/super-overview.html"
+        }
+      ]
+    },
+    {
+      "id": "ws018",
+      "scenario": "A company's MSK cluster needs to retain 60 days of message history for compliance replay. The cluster's brokers are running out of EBS storage as messages accumulate.",
+      "question": "Which MSK feature ENABLES long retention without expensive broker EBS?",
+      "choices": [
+        "MSK Tiered Storage \u2014 automatically tiers older topic segments to a low-cost backend (managed S3-class storage); brokers retain only recent segments locally on EBS; retention can extend to months/years cost-effectively; transparent to clients (consumers seamlessly read tiered segments); enable per-topic with the local.retention.ms setting controlling broker-local window",
+        "Use MSK Serverless \u2014 serverless mode includes unlimited retention by default with no broker storage management. The serverless billing model includes storage as part of the per-message price, so retention costs are absorbed without separate configuration",
+        "Configure MSK brokers with EBS gp3 volumes at 100 TB each \u2014 gp3 scales to large sizes economically and is the AWS-recommended approach for long retention. Each broker can be configured with up to 100 TB of gp3 storage at competitive $/GB-month, supporting months of retention on broker EBS",
+        "MSK Cold Storage \u2014 periodically snapshots topic partitions to S3 and prunes broker storage; consumers must re-hydrate from S3 to read older messages by issuing an explicit cold-read API call. Cold Storage is configured per-topic and triggers when local storage exceeds the configured threshold"
+      ],
+      "correct": 0,
+      "explanation": "MSK Tiered Storage:\n\u2022 Newer segments stored locally on broker EBS (low latency for hot reads).\n\u2022 Older segments tiered to managed lower-cost storage.\n\u2022 CONFIGURATION per topic: log.retention.ms (total retention), local.retention.ms (broker-local window).\n\u2022 TRANSPARENT to clients: consumers fetch older segments seamlessly; latency higher for tiered fetches but throughput sufficient for backfill/replay scenarios.\n\u2022 Cost: tiered storage ~10x cheaper than EBS gp3 per GB.\n\u2022 Use cases: compliance retention, replay, slow consumers, audit.\n\nB describes a fabricated workflow. C: 100TB EBS per broker is expensive at scale. D: MSK Serverless has retention up to a limit (and storage is included in pricing); for very long retention, Tiered Storage on Provisioned is more flexible.",
+      "pattern": "Kafka long retention: MSK Tiered Storage (recent on broker, older tiered) for cost-effective months/years retention. Kinesis: configurable up to 365 days. For very-long-term archival, also export to S3 via Firehose/Connect for queryability via Athena/Spark over S3.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "MSK Tiered Storage",
+          "url": "https://docs.aws.amazon.com/msk/latest/developerguide/msk-tiered-storage.html"
+        }
+      ]
+    },
+    {
+      "id": "ws019",
+      "scenario": "A team needs full-text search across product descriptions, with relevance ranking, faceting (categories, brands, price ranges), typo tolerance, and synonyms.",
+      "question": "Which AWS service is PURPOSE-BUILT for this?",
+      "choices": [
+        "Amazon DynamoDB with FullTextSearchIndex \u2014 DynamoDB GSIs support full-text indexing for product search via the FullTextSearchIndex GSI type, which indexes string attributes for token-based search. Combined with DynamoDB's auto-scaling, this provides a managed search backend",
+        "Amazon OpenSearch Service \u2014 Elasticsearch-fork search engine; supports BM25 relevance, custom analyzers (stemming, synonyms, n-grams for typo tolerance), aggregations for facets, fuzzy matching, multi-field search; vector k-NN for semantic search; OpenSearch Dashboards for visualization. Newer alternative: OpenSearch Serverless for variable search load",
+        "Amazon CloudSearch \u2014 AWS-managed search service; CloudSearch is the modern recommended alternative to OpenSearch for new search workloads because of its simpler query language and lower operational overhead. CloudSearch supports faceting, suggestions, and customizable analyzers via the configuration API",
+        "Amazon Kendra alone \u2014 Kendra provides full-text product search with built-in faceting and is the AWS-recommended service for e-commerce because Kendra's relevance tuning is optimized for product catalogs out of the box. Cheaper than OpenSearch at this scale"
+      ],
+      "correct": 1,
+      "explanation": "Amazon OpenSearch Service:\n\u2022 Fork of Elasticsearch (post-license-change). Open-source.\n\u2022 FULL-TEXT: BM25 relevance, custom analyzers (tokenizers, filters: lowercase, stemmer, synonym, asciifolding, n-gram, edge_n_gram for autocomplete).\n\u2022 AGGREGATIONS: for facets, histograms, statistics \u2014 fundamental e-commerce feature.\n\u2022 FUZZY: edit-distance-based matching for typo tolerance.\n\u2022 MULTI-FIELD: search across multiple fields with weighting.\n\u2022 K-NN: vector search for semantic/embedding-based ranking.\n\u2022 DASHBOARDS: visualization, data exploration.\n\u2022 OPENSEARCH SERVERLESS: managed auto-scale.\n\nB: CloudSearch is older, less feature-rich, and not the recommended modern path. C: Kendra is for enterprise document search/Q&A (semantic), not e-commerce facets. D: DynamoDB doesn't have full-text (use OpenSearch as the search layer for DynamoDB items).",
+      "pattern": "Search service decision: OpenSearch (general-purpose full-text + aggregations + k-NN, broadest feature set, the modern AWS choice). OpenSearch Serverless for variable load. Kendra for enterprise document search/Q&A (Q&A semantics, NOT e-commerce). For LLM RAG, Bedrock Knowledge Bases. Pair with DynamoDB or Aurora for transactional store + OpenSearch for search.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon OpenSearch Service",
+          "url": "https://docs.aws.amazon.com/opensearch-service/latest/developerguide/what-is.html"
+        }
+      ]
+    },
+    {
+      "id": "ws020",
+      "scenario": "A team uses Kinesis Data Streams. Their consumer is a Lambda function. Occasionally Lambda fails to process a batch (downstream service error). They want failed batches retried, but a poison-pill record (always failing) shouldn't block the whole shard indefinitely.",
+      "question": "Which Lambda + Kinesis features HANDLE poison-pill records?",
+      "choices": [
+        "Configure Lambda's Kinesis event source mapping with: BisectBatchOnFunctionError (split failed batch in half on each retry to isolate the bad record), MaximumRetryAttempts (cap retries), MaximumRecordAgeInSeconds (skip records older than a window), and a DESTINATION (DLQ) of SQS or SNS to receive metadata about discarded failed batches; combine for poison-pill isolation without shard blocking",
+        "Use AWS Step Functions instead of Lambda \u2014 Step Functions handles poison-pill isolation natively via the Catch state, while Lambda blocks shards on failure. Step Functions wraps each record in a try/catch and routes failed records to a separate failure handler without affecting subsequent records",
+        "Lambda automatically discards failed records after the default 24-hour retry window \u2014 no configuration needed; a poison pill simply expires after 24 hours and processing continues with the next record. The Lambda Kinesis trigger handles this transparently without DLQ configuration",
+        "Configure the Kinesis stream with DiscardPoisonPills=true \u2014 stream-level setting that auto-detects and skips records consistently failing across consumers. The stream tracks per-record failure counts across all consumers and discards records that exceed the threshold automatically"
+      ],
+      "correct": 0,
+      "explanation": "Lambda + Kinesis poison-pill handling:\n\u2022 BISECT BATCH ON FUNCTION ERROR: when batch fails, Lambda splits into two halves and retries each \u2014 eventually isolates the single bad record.\n\u2022 MAXIMUM RETRY ATTEMPTS: cap retries (default infinite until record expires).\n\u2022 MAXIMUM RECORD AGE IN SECONDS: skip records older than the threshold (e.g., 60 minutes \u2014 effectively a 'give up after 1 hour' policy).\n\u2022 ON-FAILURE DESTINATION: SQS or SNS where Lambda sends metadata (shard, sequence numbers) of failed records \u2014 the consumer can investigate without blocking the stream.\n\u2022 Combination: BisectBatch + MaxRetries + MaxRecordAge + Destination = no shard blocking, captured failures.\n\nB: default behavior without these settings WOULD block the shard on retry. C: Step Functions for streaming is unusual; Lambda+Kinesis is the canonical pattern with these failure-handling features. D is fabricated.",
+      "pattern": "Lambda + Kinesis resilience: BisectBatchOnFunctionError + MaximumRetryAttempts + MaximumRecordAgeInSeconds + on-failure DLQ destination. Same configuration shape for SQS event source. Monitor IteratorAge metric (lag indicator). Tune ParallelizationFactor to scale consumers per shard.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda Kinesis event source error handling",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/with-kinesis.html"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Encryption & Key Management",
+    "id": "encryption-keys",
+    "difficulty": "expert",
+    "description": "KMS, CloudHSM, ACM, Secrets Manager, Parameter Store. Key management, encryption at rest/in transit, secrets rotation."
+  },
+  "questions": [
+    {
+      "id": "enc001",
+      "scenario": "A team is encrypting data with KMS. They debate using AWS-managed keys (aws/s3, aws/rds) vs customer-managed keys (CMKs).",
+      "question": "Select the TWO key DIFFERENCES that justify customer-managed keys over AWS-managed keys.",
+      "choices": [
+        "Customer-managed keys can encrypt data at higher throughput than AWS-managed keys (10x faster encryption operations)",
+        "AWS-managed keys cost more per month than customer-managed keys; customer-managed keys are subsidized by AWS at zero cost",
+        "Customer-managed keys support manual ROTATION on schedules you control (1-year automatic rotation is configurable; you can also rotate manually for compliance); AWS-managed keys rotate automatically yearly with no manual control",
+        "Customer-managed keys allow custom KEY POLICY (you control which IAM principals can use the key, including cross-account access via key policy + IAM); AWS-managed keys have AWS-controlled policies that can't be modified for cross-account or other custom use cases",
+        "AWS-managed keys support FIPS 140-2 Level 3 compliance; customer-managed keys are FIPS 140-2 Level 2 only"
+      ],
+      "correctMulti": [
+        2,
+        3
+      ],
+      "explanation": "AWS-managed vs customer-managed KMS keys:\n\nKEY DIFFERENCES:\n\u2022 KEY POLICY CONTROL: Customer-managed (CMK) \u2014 you write the key policy; control who can use the key (including cross-account); AWS-managed \u2014 policy is locked to allow the integrated service in the owning account.\n\u2022 ROTATION: Customer-managed \u2014 annual automatic rotation (opt-in/configurable); manual rotation by creating new key + alias swap; AWS-managed \u2014 annual automatic rotation only.\n\u2022 COST: AWS-managed are FREE; CMKs are $1/month per key + per-API-call. (Note: this is the OPPOSITE of D's claim.)\n\u2022 AUDIT: both logged in CloudTrail.\n\u2022 CROSS-ACCOUNT: only CMKs (via key policy). AWS-managed are account-scoped.\n\u2022 SCOPE: AWS-managed are per-service per-account (one aws/s3 per account per region); CMKs are flexible.\n\nC: KMS performance is the same key-type-wise; HSM-backing affects throughput. D: actually CMKs cost; AWS-managed are free. E: KMS uses FIPS 140-2 Level 3 for the underlying HSMs regardless of key type.",
+      "pattern": "Key choice: AWS-managed (free, simple, account-scoped, no cross-account) for default service encryption when you don't need fine policy control. Customer-managed for: cross-account encryption, regulated workloads needing specific rotation, fine-grained per-principal access, audit isolation, key revocation control. AWS-owned (the third type, used by KMS service for SaaS) \u2014 never visible.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "KMS key types comparison",
+          "url": "https://docs.aws.amazon.com/kms/latest/developerguide/concepts.html#kms_keys"
+        }
+      ]
+    },
+    {
+      "id": "enc002",
+      "scenario": "An organization needs FIPS 140-2 Level 3 hardware-backed key management with full customer control of the HSM (boot, partition, customer-only access). KMS doesn't satisfy the regulatory requirement (KMS is multi-tenant HSM-backed).",
+      "question": "Select the TWO AWS services that fit dedicated single-tenant HSM-backed key custody.",
+      "choices": [
+        "AWS Secrets Manager with KMS encryption \u2014 Secrets Manager uses KMS, which uses CloudHSM under the hood for FIPS 140-3 Level 3 attestation",
+        "AWS CloudHSM directly \u2014 dedicated single-tenant HSM hardware in AWS; applications use PKCS#11/JCE/CNG to perform crypto operations against the HSM",
+        "AWS KMS Custom Key Store backed by a CloudHSM cluster \u2014 KMS API integration with AWS services (S3, RDS, etc.) but root keys live in the customer's CloudHSM cluster",
+        "AWS KMS with customer-managed CMKs and BYOK (Bring Your Own Key) imported material \u2014 customer generates key material on-prem and imports to KMS for AWS service integration",
+        "AWS Certificate Manager Private CA \u2014 Private CA's underlying key material is in CloudHSM, providing HSM-backed key custody"
+      ],
+      "explanation": "(B) CloudHSM provides direct HSM access via standard cryptographic APIs. (C) KMS Custom Key Store keeps the KMS API integration with AWS services while sourcing the root keys from a customer-owned CloudHSM cluster. Both options fit single-tenant HSM-backed key custody. Wrong: (A) BYOK to KMS still uses AWS-shared HSMs (multi-tenant), not a dedicated CloudHSM. (D) ACM Private CA uses the regional KMS service, not customer CloudHSM by default. (E) Secrets Manager + KMS doesn't deliver dedicated HSM custody.",
+      "pattern": "Dedicated HSM key custody = CloudHSM directly OR KMS Custom Key Store backed by CloudHSM.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudHSM and KMS Custom Key Store",
+          "url": "https://docs.aws.amazon.com/kms/latest/developerguide/custom-key-store-overview.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "enc003",
+      "scenario": "A team encrypts large objects (up to 5 GB) with KMS. They notice latency and KMS API throttling.",
+      "question": "Which encryption pattern OPTIMIZES large-object encryption with KMS?",
+      "choices": [
+        "Compress the object with gzip or zstd before KMS encryption \u2014 compression reduces the data below KMS's per-API plaintext limit (4KB) for most analytical content with high compression ratios; combine with the AWS Compression SDK for transparent compress-then-encrypt workflows",
+        "Envelope encryption: generate a data key via KMS GenerateDataKey (small KMS API call returns plaintext key + encrypted-by-CMK ciphertext key); encrypt the large object with the plaintext data key locally (AES-256-GCM, fast); store the encrypted-by-CMK data key alongside the encrypted object; for decryption, KMS Decrypt the small ciphertext key, then decrypt the object locally \u2014 KMS sees only small payloads, no 4 KB plaintext limit",
+        "Use the KMS Encrypt API directly on the object \u2014 KMS supports up to 5 GB plaintext payload per call when using the high-throughput-encryption mode (kms:EncryptHighThroughput); for objects below this threshold, direct encryption is simpler and avoids the multi-API-call complexity of envelope encryption patterns",
+        "Use the KMS Encrypt API directly on the object \u2014 KMS supports up to 5GB plaintext payload per Encrypt call when using the streaming-encrypt mode (kms:EncryptStream), with automatic chunking handled by the AWS SDK transparent multipart-encrypt feature; ideal for large objects without envelope-encryption complexity"
+      ],
+      "correct": 1,
+      "explanation": "Envelope encryption pattern (the standard for large data):\n1. App calls kms:GenerateDataKey \u2192 KMS returns: (a) plaintext data key, (b) encrypted-by-CMK ciphertext data key.\n2. App encrypts the large object LOCALLY with the plaintext data key (AES-GCM via SDK, fast, no KMS network round-trip per byte).\n3. App stores: encrypted object + encrypted ciphertext data key.\n4. App discards plaintext data key.\n5. To decrypt: app calls kms:Decrypt on the ciphertext data key \u2192 gets plaintext data key \u2192 decrypts object locally.\n\n\u2022 KMS Encrypt API plaintext input is capped at 4 KB.\n\u2022 Envelope encryption keeps KMS calls small and infrequent (one per object, not per byte).\n\u2022 AWS Encryption SDK handles this automatically (recommended over hand-rolling).\n\u2022 Many AWS services (S3, EBS, RDS) use envelope encryption internally.\n\nB is wrong (4 KB limit on Encrypt). C: compression doesn't help reach KMS's 4 KB limit for typical objects. D: KMS doesn't stream-encrypt.",
+      "pattern": "Envelope encryption: GenerateDataKey for small ciphertext key + Encrypt locally; Decrypt small key + decrypt locally. AWS Encryption SDK or AWS Database Encryption SDK handle this automatically with key caching. S3 SSE, EBS, RDS, Redshift all use envelope encryption internally with automatic AWS service integration.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Envelope encryption",
+          "url": "https://docs.aws.amazon.com/kms/latest/developerguide/concepts.html#enveloping"
+        }
+      ]
+    },
+    {
+      "id": "enc004",
+      "scenario": "A KMS key in the security account needs to be used by Lambda functions in 5 different workload accounts. The team wants to grant cross-account access without distributing the key.",
+      "question": "Which KMS configuration ENABLES cross-account key use?",
+      "choices": [
+        "Replicate the KMS key into each workload account via Multi-Region Keys; each account has its own copy of the key for local use without cross-account permissions. The MRK replicas in workload accounts share the underlying key material, so encrypted data is interoperable across accounts",
+        "Key policy alone is sufficient \u2014 once the key policy lists the workload accounts in the principal field, the Lambda can use the key without any additional policy in the consumer account. The key policy creates a direct cross-account permission grant that supersedes the consumer's identity-policy requirements",
+        "Use AWS Resource Access Manager (RAM) to share the KMS key with workload accounts; RAM-shared keys are usable by any principal in the consumer accounts automatically because RAM grants implicit cross-account access to the shared resource. The consumer accounts don't need additional IAM policy on the key",
+        "Key policy on the CMK explicitly grants the workload accounts (or specific roles within them) Decrypt/GenerateDataKey/etc. permissions; in EACH workload account, the Lambda's IAM execution role policy ALSO grants matching kms:* permissions on the key ARN; both must permit (key policy AND identity policy in consumer account)"
+      ],
+      "correct": 3,
+      "explanation": "KMS cross-account key access:\n\u2022 Two-policy requirement: KEY POLICY (in key's account) must grant the consumer account (or principals) AND IDENTITY POLICY (in consumer account) must grant the principal. Both required.\n\u2022 Key policy template:\n```\n{\n  \"Effect\": \"Allow\",\n  \"Principal\": {\"AWS\": \"arn:aws:iam::WORKLOAD-ACCT:root\"},\n  \"Action\": [\"kms:Encrypt\", \"kms:Decrypt\", \"kms:GenerateDataKey\"],\n  \"Resource\": \"*\"\n}\n```\n\u2022 Consumer Lambda role:\n```\n{\n  \"Effect\": \"Allow\",\n  \"Action\": [\"kms:Decrypt\"],\n  \"Resource\": \"arn:aws:kms:region:KEY-ACCT:key/KEY-ID\"\n}\n```\n\u2022 KMS GRANTS are an alternative: more granular, time-limited, principal-specific delegations created via kms:CreateGrant.\n\nB is wrong: identity policy required in consumer account. C: KMS keys are not RAM-shareable. D: Multi-region keys solve a different problem (cross-region availability, not cross-account).",
+      "pattern": "Cross-account KMS: key policy + consumer identity policy (both required). Use grants for fine-grained delegations. For multi-region same-key needs, Multi-Region Keys (replicas in multiple regions, shared key material). For cross-account in same region, two-policy model. CloudTrail on key account logs every cross-account use.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "KMS key policy with cross-account",
+          "url": "https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-modifying-external-accounts.html"
+        }
+      ]
+    },
+    {
+      "id": "enc005",
+      "scenario": "A team has a global application replicated across us-east-1, eu-west-1, ap-northeast-1. Data is encrypted with KMS. Each region's data is encrypted with a region-local KMS key, but cross-region replication requires re-encrypting data when moving \u2014 adding latency and key-management complexity.",
+      "question": "Which KMS feature SOLVES the multi-region encryption need?",
+      "choices": [
+        "KMS Cross-Region Replication \u2014 built-in replication of any KMS key to other regions; copies key material via AWS backbone. The cross-region replication API replicates any single-region KMS key to any other AWS region using the AWS-managed key replication service, with key material transferred over the backbone",
+        "KMS Multi-Region Keys \u2014 primary key in one region, replicas in other regions; replicas SHARE the same key material and key ID; data encrypted with replica is decryptable with primary (and any other replica); enables cross-region replication of encrypted data without re-encryption; each replica has independent key policy and rotation but shared key material",
+        "Use a single KMS key in us-east-1 and access it cross-region from eu-west-1 and ap-northeast-1 \u2014 KMS keys are global by default and accessible from any region. The cross-region access pattern uses the standard KMS API endpoint URL and the call routes to the key's home region for decryption operations transparently",
+        "Replicate data via S3 Cross-Region Replication and let S3 transparently re-encrypt with each region's local CMK as part of the replication process. The CRR re-encryption feature decrypts at the source region using the source KMS key and re-encrypts at the destination using the destination's local KMS key automatically"
+      ],
+      "correct": 1,
+      "explanation": "KMS Multi-Region Keys (MRKs):\n\u2022 Primary + replica keys across regions, sharing KEY MATERIAL and KEY ID.\n\u2022 A ciphertext encrypted in region A can be decrypted in region B by the replica there (no re-encryption).\n\u2022 Each replica has independent key POLICY (account-level access control), tags, alias.\n\u2022 Rotation: when primary rotates, all replicas adopt the new material on next sync.\n\u2022 Useful for: multi-region active-active applications (DynamoDB Global Tables, S3 Cross-Region Replication, Aurora Global), cross-region failover encryption continuity.\n\u2022 Limitations: cross-account replication requires explicit setup; replicas count toward per-region key quota; harder to revoke than single-region key.\n\nB: 'Cross-Region Replication' isn't a native KMS feature in this exact name; MRK is. C is wrong (KMS keys are regional). D: S3 CRR with different keys per region requires re-encryption, but MRK avoids that.",
+      "pattern": "Multi-region encryption: KMS Multi-Region Keys for shared-key-material across regions. Pair with: DynamoDB Global Tables (encrypt with MRK in each region; decrypt in any), S3 Cross-Region Replication (encrypt with MRK source, replicate; decrypt with MRK replica), Aurora Global (similar). Each replica has independent key policy for regional governance.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "KMS multi-region keys",
+          "url": "https://docs.aws.amazon.com/kms/latest/developerguide/multi-region-keys-overview.html"
+        }
+      ]
+    },
+    {
+      "id": "enc006",
+      "scenario": "A team has 50 secrets (API keys, DB passwords, third-party credentials) used by Lambda, ECS, and EKS. They want automatic rotation, IAM-controlled access, audit logging, and integration with services that fetch secrets at runtime.",
+      "question": "Select the TWO Secrets Manager features that together cover the secret rotation requirements.",
+      "choices": [
+        "Built-in managed rotation for RDS, Aurora, Redshift, DocumentDB \u2014 Secrets Manager generates a new password and updates the database via its admin connection on the configured rotation schedule",
+        "Customizable Lambda rotation for any custom secret (third-party API keys, on-prem databases, etc.) \u2014 Secrets Manager invokes the Lambda's 4-stage rotation flow (createSecret, setSecret, testSecret, finishSecret)",
+        "AWS Systems Manager Parameter Store SecureString \u2014 Parameter Store provides equivalent rotation capabilities to Secrets Manager at lower cost; use SecureString for any rotation requirement",
+        "Amazon Cognito user pools rotate secrets via the Cognito JWT signing key rotation \u2014 extend Cognito to manage non-Cognito secrets",
+        "AWS Config Rule secrets-manager-rotation-enabled-check with auto-remediation \u2014 Config triggers rotation automatically when a secret is created without rotation, no Lambda required"
+      ],
+      "explanation": "(A) Managed rotation covers AWS-managed databases out of the box. (B) Lambda-based rotation handles custom secrets via the 4-stage flow. Together they cover the spectrum of secret types. Wrong: (C) Parameter Store SecureString does NOT have native rotation. (E) Config triggers detection/remediation, not rotation logic itself. (D) Cognito's JWT signing key rotation is unrelated to general secret rotation.",
+      "pattern": "Secrets Manager rotation: managed (RDS family) + Lambda 4-stage (custom).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Secrets Manager",
+          "url": "https://docs.aws.amazon.com/secretsmanager/latest/userguide/intro.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "enc007",
+      "scenario": "A developer's Lambda function fetches a Secrets Manager secret on every invocation. The team notices high Secrets Manager API costs and added latency.",
+      "question": "Which optimization REDUCES Secrets Manager API call volume from Lambda?",
+      "choices": [
+        "Use the AWS Secrets Manager client-side caching library (provided by AWS for Java, Python, .NET, JavaScript) \u2014 caches the secret in the Lambda execution environment with a configurable TTL; subsequent invocations within the same warm environment reuse the cached secret without an API call. Couple with Provisioned Concurrency to keep environments warm for longer cache lifetimes",
+        "Configure Secrets Manager's built-in caching mode \u2014 Secrets Manager has a per-account cache that holds frequently-accessed secrets; calling GetSecretValue with the X-Cache-Hit header returns the cached value instead of consulting the underlying store. Enable cache mode via the Secrets Manager console for the account",
+        "Use AWS App Runner instead of Lambda \u2014 App Runner has built-in secret caching that Lambda lacks; the App Runner runtime caches retrieved Secrets Manager values per-instance for the lifetime of the instance, eliminating per-request API calls. Migrate the Lambda function to an App Runner service to gain the caching benefit",
+        "Move all secrets to Lambda environment variables \u2014 fewer API calls because no fetch at all; the Lambda execution environment receives the env vars at initialization and the function reads them like any other variable. The KMS-encrypted env var feature provides at-rest protection equivalent to Secrets Manager"
+      ],
+      "correct": 0,
+      "explanation": "The AWS Secrets Manager client-side caching library is purpose-built for this \u2014 caches retrieved secrets in the function's execution environment with a configurable refresh interval, so warm Lambda invocations reuse the cached secret without an API call. (A) is wrong \u2014 App Runner doesn't have any 'built-in secret caching' feature. (D) violates security guidance \u2014 secrets should not live in env vars long-term, and importantly, env vars don't help when secrets must be rotated automatically. (B) is fictional \u2014 Secrets Manager doesn't have a server-side caching mode.",
+      "pattern": "Secrets Manager API call reduction = client-side caching library + appropriate TTL.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Parameters and Secrets Lambda Extension",
+          "url": "https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets_lambda.html"
+        }
+      ]
+    },
+    {
+      "id": "enc008",
+      "scenario": "A company needs TLS certificates for: (a) public-facing CloudFront distribution, (b) internal ALB, (c) microservices doing mTLS. They want minimal manual management and automatic renewal.",
+      "question": "Which combination FITS?",
+      "choices": [
+        "AWS Certificate Manager (ACM) public certificates \u2014 issued by Amazon Trust Services, free, auto-renewal, deploy to CloudFront/ALB/API Gateway/AppSync \u2014 for (a) and (b) public-facing FQDN. AWS Certificate Manager Private CA (ACM Private CA) \u2014 your own CA, issues private certs for internal services and mTLS \u2014 for (b) internal-only and (c) microservice mTLS. ACM-issued public certs cannot be exported (locked to AWS services); ACM Private CA-issued can be exported for use anywhere",
+        "Use Let's Encrypt for public certs and AWS CloudHSM for private CA \u2014 ACM doesn't support either case adequately because ACM's auto-renewal is opaque and CloudHSM gives the FIPS 140-3 root protection that regulated workloads require. The certbot-on-Lambda integration handles Let's Encrypt renewal automatically",
+        "Self-signed certs for everything; rotate annually via custom Lambda triggered by EventBridge schedule; AWS managed cert services are over-engineered for most internal use cases. Use openssl in Lambda to generate and rotate, store in Secrets Manager for secure distribution to all consumers",
+        "Use Let's Encrypt for public certs (via the certbot-on-Lambda integration) and AWS CloudHSM as the private CA root \u2014 ACM doesn't support either case adequately because Let's Encrypt offers automated 90-day renewal and CloudHSM provides FIPS 140-2 Level 3 root key protection that ACM Private CA cannot match"
+      ],
+      "correct": 0,
+      "explanation": "Certificate management on AWS:\n\u2022 ACM PUBLIC CERTIFICATES: free, issued by Amazon Trust Services, validated by DNS or email. Auto-renewal (managed). Deploy to: CloudFront, ALB, NLB (with TLS listener), API Gateway, AppSync, Cognito, Verified Access, Elastic Beanstalk. CANNOT BE EXPORTED \u2014 locked to AWS services.\n\u2022 ACM PRIVATE CA: customer-owned root and subordinate CA; issues certificates for internal use; integrates with EKS (cert-manager + awspca-issuer), Kubernetes mTLS, internal apps. Certs CAN be exported (private key access). Pricing per CA + per certificate issued.\n\u2022 AWS-MANAGED PRIVATE CERTS via ACM (linked to ACM Private CA): combines ACM's auto-renewal with Private CA issuance.\n\u2022 THIRD-PARTY: import certs to ACM (Let's Encrypt, DigiCert, etc.), but no auto-renewal for imported certs.\n\nB: ACM-public can't issue private certs for mTLS within VPC. C: anti-pattern. D: ACM is fine for both with the right product variant.",
+      "pattern": "Certificate stack: ACM public for public-facing FQDN (free, auto-renew, AWS-service-only). ACM Private CA for internal certs (private CA, exportable, EKS mTLS). ACM Private + ACM auto-renewal for AWS-service-attached internal certs. Track via Audit Manager, monitor expiry via CloudWatch + EventBridge.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Certificate Manager",
+          "url": "https://docs.aws.amazon.com/acm/latest/userguide/acm-overview.html"
+        }
+      ]
+    },
+    {
+      "id": "enc009",
+      "scenario": "A company encrypts its S3 data with KMS and replicates buckets across regions (us-east-1, eu-west-1, ap-northeast-1) for global low-latency access. They need to decrypt the replicated objects locally in each region without re-encrypting on replication (re-encryption would break audit chain-of-custody). The same logical key must be usable in any region for decryption.",
+      "question": "Select the TWO mechanisms required for cross-region transparent decryption without re-encryption.",
+      "choices": [
+        "Use a single KMS key in one region and call it cross-region from other regions \u2014 KMS keys are global by default and accessible from any region",
+        "KMS multi-Region keys (replicated keys) \u2014 primary key in one region, replicas in other regions; replicas SHARE the same key material and key ID",
+        "KMS Cross-Region Replication API \u2014 explicit replication of any KMS key to other regions; copies key material via AWS backbone",
+        "Replicate data via S3 Cross-Region Replication and let S3 transparently re-encrypt with each region's local CMK as part of the replication process",
+        "S3 cross-region replication of the encrypted data with KMS encryption context preserved \u2014 replicated objects retain their original encryption context and can be decrypted with the multi-Region key in the destination region"
+      ],
+      "explanation": "(B) Multi-Region keys share key material across regions, enabling decryption in any region without re-encryption. (E) Cross-region S3 replication moves the data; combined with multi-Region keys, the destination region can decrypt with the local replica without re-encryption. Wrong: (A) KMS keys are regional, not global. (C) The 'KMS Cross-Region Replication API' is not a real API \u2014 multi-Region keys is the actual feature. (D) S3 CRR with re-encryption misses the point of avoiding re-encryption.",
+      "pattern": "Cross-region transparent decryption = multi-Region keys + S3 CRR with encryption-context preservation.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Deleting AWS KMS keys",
+          "url": "https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "enc010",
+      "scenario": "A team's RDS Aurora cluster uses KMS for storage encryption. They want to: (a) rotate the underlying encryption key annually, (b) ensure CloudTrail audit of all decrypt operations, (c) restrict which principals can decrypt to specific application roles only.",
+      "question": "Select the TWO statements that correctly describe KMS-with-RDS encryption.",
+      "choices": [
+        "CloudTrail does not log RDS-related KMS calls because they are AWS-internal and exempt from audit logging",
+        "RDS storage encryption uses envelope encryption: a CMK encrypts data keys; data keys encrypt storage blocks. CloudTrail logs every kms:Decrypt call (for sake of decrypting data keys). Rotation is automatic (annual, configurable for CMKs). Key policy restricts principals \u2014 RDS service principal needs access via grants; you also restrict access for applications via key policy + identity policy",
+        "Key rotation does not affect existing data \u2014 old data is decryptable with old key material indefinitely; only new writes use new material",
+        "RDS storage encryption uses a single KMS key shared across all RDS instances in the AWS region \u2014 there's no per-instance key isolation",
+        "Once an RDS cluster is encrypted at creation with a specific CMK, changing the CMK requires snapshot-and-restore: snapshot the cluster (encrypted with old CMK), copy snapshot encrypting with new CMK, restore from new snapshot. The encryption key cannot be changed in-place"
+      ],
+      "correctMulti": [
+        1,
+        4
+      ],
+      "explanation": "RDS encryption with KMS:\n\u2022 ENVELOPE ENCRYPTION: CMK encrypts data keys; data keys encrypt storage. RDS makes KMS calls via service principals + grants.\n\u2022 CLOUDTRAIL AUDIT: every kms:Decrypt logged (high volume \u2014 RDS may decrypt frequently). For audit, filter on key-id, eventName, principalId.\n\u2022 ROTATION: KMS automatic rotation (annual) creates new key material; old material kept for decrypting old data; all NEW encryptions use new material; transparent to RDS.\n\u2022 KEY CHANGE: changing the CMK on an existing encrypted RDS instance is NOT in-place. Workflow: snapshot (encrypted with old key), snapshot copy with destination key (new CMK), restore from new snapshot. Plan downtime/cutover.\n\u2022 KEY POLICY: must allow rds.amazonaws.com service principal (typically via grants).\n\nC is wrong (per-instance key isolation when using CMK). D is wrong (CloudTrail logs RDS-related KMS calls). E is wrong (rotation is transparent \u2014 old data is auto-recryptable).",
+      "pattern": "RDS encryption: enable at creation with a specific CMK (cannot enable later in-place); use snapshot-restore to change keys; KMS automatic annual rotation transparent; CloudTrail audit; key policy + identity policy for cross-account or restrictive access. Multi-region: MRK for cross-region replicas; cross-account: combine key policy + IAM.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "RDS encryption with KMS",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.html"
+        }
+      ]
+    },
+    {
+      "id": "enc011",
+      "scenario": "A team uses KMS for envelope encryption with a CMK. They want to ensure that decryption is only allowed when the data was encrypted with a specific 'context' (e.g., user_id=123 or tenant=A) \u2014 preventing key misuse across tenants.",
+      "question": "Which KMS feature ENFORCES context-based decryption?",
+      "choices": [
+        "KMS Grants \u2014 grants restrict decryption to specific contexts via the EncryptionContextEquals constraint; without a grant covering the exact context, decrypt is denied. Grants are the AWS-recommended way to enforce per-tenant context isolation because they support fine-grained, time-limited delegations",
+        "Use separate CMKs per tenant \u2014 one KMS key per context value (e.g., tenant) \u2014 and rotate them on different schedules; this is the only AWS-supported context isolation pattern. Use KMS aliases mapping tenant_id to key ARN for transparent application access",
+        "Encryption Context \u2014 non-secret key-value pairs passed to GenerateDataKey/Encrypt and required to match for Decrypt; KMS includes context in the additional authenticated data (AAD) of AES-GCM, so wrong context fails decryption; key policy can require specific context keys via Condition kms:EncryptionContext: specifying allowed values",
+        "Use separate CMKs per tenant \u2014 one key per context value \u2014 and rotate them; this is the only AWS-supported context isolation"
+      ],
+      "correct": 2,
+      "explanation": "KMS Encryption Context:\n\u2022 Optional key-value pairs passed to encryption operations.\n\u2022 Non-secret: appears in CloudTrail logs; not encrypted.\n\u2022 Used as Additional Authenticated Data (AAD) in AES-GCM: encryption binds the context to the ciphertext.\n\u2022 Decryption requires the SAME context \u2014 wrong context = decryption fails.\n\u2022 KEY POLICY CONDITION: kms:EncryptionContext:<key> can require specific values; principals can be restricted to decrypting only when context matches their tenant.\n\u2022 AWS service usage: many services (S3, Lambda env vars, RDS) use service-defined encryption context automatically (e.g., S3 uses bucket-arn).\n\nFor multi-tenant: encrypt tenant data with EncryptionContext{tenant: T1}; key policy allows tenant1's role to decrypt only when EncryptionContext matches T1.\n\nB: grants are different (delegations of permission); they can use encryption context constraints. C, D have factual errors.",
+      "pattern": "Encryption context use cases: multi-tenancy (bind ciphertext to tenant), data classification (bind to classification level), provenance (which app encrypted), per-record context. Combine with key policy conditions for enforced separation. Audit via CloudTrail (context is logged).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "KMS encryption context",
+          "url": "https://docs.aws.amazon.com/kms/latest/developerguide/concepts.html#encrypt_context"
+        }
+      ]
+    },
+    {
+      "id": "enc012",
+      "scenario": "An organization wants to enforce that ALL EBS volumes in ALL accounts MUST be encrypted, with no exceptions. The compliance team wants this preventive (block creation of unencrypted volumes).",
+      "question": "Which combination ENFORCES org-wide EBS encryption?",
+      "choices": [
+        "EC2 default-encryption setting at the account-region level (every new EBS volume auto-encrypted); SCP at organization root denying ec2:CreateVolume and ec2:CreateSnapshot when Encrypted=false (preventive) AND denying ec2:DisableEbsEncryptionByDefault (lock the default-encryption setting); AWS Config rule encrypted-volumes for detection of any slips",
+        "AWS Config rule encrypted-volumes alone \u2014 Config detection-only is sufficient because Config auto-blocks creation of non-compliant resources at the time of evaluation. The auto-blocking behavior prevents unencrypted volumes from being created in the first place when the rule fires",
+        "AWS GuardDuty's EBS-encryption-required protection \u2014 GuardDuty automatically enforces EBS encryption org-wide because the EBS protection plan includes automatic remediation for unencrypted volumes. GuardDuty fires findings on unencrypted volume creation and the auto-remediation re-encrypts them in place",
+        "Modify all CloudFormation/Terraform templates to set Encrypted=true on every EBS volume; no AWS-side enforcement needed because IaC review processes catch any non-compliant template at PR time. The combined CI gates plus team review provide sufficient enforcement without runtime AWS-side controls"
+      ],
+      "correct": 0,
+      "explanation": "EBS encryption enforcement layers:\n\u2022 ACCOUNT-LEVEL DEFAULT: ec2:EnableEbsEncryptionByDefault per account per region. New volumes/snapshots auto-encrypted. Specify default KMS key (CMK or AWS-managed aws/ebs).\n\u2022 SCP LOCK ON DEFAULT: deny ec2:DisableEbsEncryptionByDefault and ec2:ModifyEbsDefaultKmsKeyId for non-management roles, so default can't be turned off.\n\u2022 PREVENTIVE SCP: deny ec2:CreateVolume and ec2:CreateSnapshot when Encrypted = false. Catches any explicit bypass attempts.\n\u2022 CONFIG RULE: encrypted-volumes detective; flags non-compliant. Auto-remediation possible (snapshot-and-recreate via SSM Automation).\n\nB: Config is detective, doesn't block creation. C: GuardDuty is for threat detection, not config enforcement. D: relying on templates is brittle (manual templates outside IaC, console use).",
+      "pattern": "Encryption-by-default stack: account-level default ON (every region) + SCP lock the default (no disable) + SCP deny unencrypted creation (defense in depth) + Config rule detective + remediation. Same pattern: S3 default encryption + SCP, RDS storage encryption + SCP at creation. Document key choice per workload (AWS-managed vs CMK).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "EBS encryption by default",
+          "url": "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/EBSEncryption.html"
+        }
+      ]
+    },
+    {
+      "id": "enc013",
+      "scenario": "A team uses AWS Secrets Manager for RDS credential rotation. They configured automatic rotation every 30 days. After rotation, applications fail to connect with authentication errors for several hours.",
+      "question": "What is the LIKELY cause and FIX?",
+      "choices": [
+        "RDS rotation requires manual intervention on the database side to update credentials; the Lambda rotation function does not actually update the database password in RDS. The DBA must run an ALTER USER statement on the cluster to apply the new password, after which the rotation completes successfully",
+        "The rotation Lambda Function fails by default; you must enable 'AutoFinish' in Secrets Manager configuration to complete rotation properly. The rotation gets stuck in the testSecret stage without AutoFinish because the Lambda doesn't transition to finishSecret automatically; AutoFinish completes the four-stage flow",
+        "Secrets Manager rotation has a known bug that requires applications to be restarted after every rotation; deploy applications via blue/green to coincide with rotation. The application restart is required because the Lambda credential cache becomes stale after rotation and only a fresh execution environment picks up the new value",
+        "Applications are caching the OLD secret. Rotation has 4 stages (createSecret, setSecret, testSecret, finishSecret); during rotation, both the AWSCURRENT and AWSPENDING values are valid for the database (the rotation Lambda uses the alternating-user strategy). Apps caching the old AWSCURRENT for >30 days will see auth fail when AWSCURRENT becomes the new value. FIX: shorten cache TTL in apps (Lambda extension TTL, etc.) or use the AWSCURRENT label dynamically each invocation"
+      ],
+      "correct": 3,
+      "explanation": "Secrets Manager rotation lifecycle for RDS:\n\u2022 4-step lambda lifecycle: createSecret (generate new password into AWSPENDING), setSecret (update DB with new password), testSecret (verify connection works with new password), finishSecret (move AWSPENDING to AWSCURRENT, archive old as AWSPREVIOUS).\n\u2022 Two strategies:\n  - Single-user: the secret's user has password updated; brief overlap when both old and new might work depending on timing.\n  - ALTERNATING-USER: two users (e.g., user_a and user_b) take turns being current; on rotation, the OTHER user's password is updated; applications using the AWSPREVIOUS user can still connect during transition.\n\u2022 APP CACHING: applications that cache secret values for hours/days will hold old credentials past rotation. FIX: short TTL or always-fetch-current pattern; use AWS Parameters and Secrets Lambda Extension with appropriate TTL; in long-running apps, periodic re-fetch.\n\nB, C, D have factual errors.",
+      "pattern": "Rotation safety: alternating-user strategy for zero-downtime rotation; short cache TTL in consumers (~5 min); reconnect-on-auth-failure logic; CloudTrail alarm on AuthenticationFailure spikes around rotation; integration test post-rotation. Test rotation in staging before enabling in prod.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Secrets Manager rotation strategies",
+          "url": "https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets.html"
+        }
+      ]
+    },
+    {
+      "id": "enc014",
+      "scenario": "A team handles client-side encryption: data is encrypted on the client BEFORE sending to AWS, so AWS never sees plaintext. They want to use KMS to manage the keys.",
+      "question": "Which AWS-provided library FACILITATES client-side encryption?",
+      "choices": [
+        "Both A and B \u2014 AWS Encryption SDK for general client-side encryption (S3 objects, files, messages); AWS Database Encryption SDK for DynamoDB row/column encryption (replaces DynamoDB Encryption Client); both leverage KMS",
+        "AWS DynamoDB Encryption Client (now AWS Database Encryption SDK) for column-level encryption of DynamoDB items before PutItem; KMS-backed envelope; integrates with DynamoDB attribute-level encryption needs",
+        "AWS Encryption SDK \u2014 supports many languages (Python, Java, .NET, JS, C, Rust); uses envelope encryption with KMS as the master key provider; handles context, multi-region keys, key caching, AES-GCM; supports multi-master-key configurations for failover",
+        "Use openssl with a KMS-stored key \u2014 fetch the key via KMS Decrypt and use openssl to encrypt; this is the AWS-recommended client-side encryption approach"
+      ],
+      "correct": 0,
+      "explanation": "AWS client-side encryption libraries:\n\u2022 AWS ENCRYPTION SDK: general-purpose. Multi-language. Handles envelope encryption automatically: client calls SDK with master key (KMS CMK or other provider) \u2192 SDK does GenerateDataKey via KMS \u2192 encrypts data locally with data key \u2192 bundles encrypted-data + encrypted-data-key into a portable encrypted message format. Supports multi-region keys (failover key during decryption), encryption context, key caching for performance, multi-master config.\n\u2022 AWS DATABASE ENCRYPTION SDK (newer, replacing DynamoDB Encryption Client): designed for DynamoDB-specific patterns \u2014 attribute-level encryption (encrypt specific fields), searchable encryption (some attributes searchable while encrypted), KMS-backed.\n\u2022 AWS S3 ENCRYPTION CLIENT: S3-specific client-side library.\n\nC is the unified correct answer. D: openssl manually is fragile and error-prone vs the official SDK.",
+      "pattern": "Client-side encryption: AWS Encryption SDK for general use (files, messages); AWS Database Encryption SDK for DynamoDB attribute-level; AWS S3 Encryption Client for S3 objects. All KMS-rooted, envelope-encryption pattern, AES-GCM. Choose based on data shape; use the SDK rather than rolling your own.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Encryption SDK",
+          "url": "https://docs.aws.amazon.com/encryption-sdk/latest/developer-guide/introduction.html"
+        }
+      ]
+    },
+    {
+      "id": "enc015",
+      "scenario": "A company wants to use AWS Secrets Manager for an application that runs in three regions for active-active redundancy. They want secrets available in all regions, automatically synchronized.",
+      "question": "Which Secrets Manager feature FITS multi-region active-active?",
+      "choices": [
+        "Configure cross-region IAM roles so applications in any region access the single secret in the primary region \u2014 replication isn't needed",
+        "Configure cross-region IAM roles so applications in any region access the single primary-region secret directly via cross-region API calls \u2014 replication isn't needed because Secrets Manager APIs work across regions; configure regional VPC endpoints for low-latency access from each application region",
+        "AWS Secrets Manager replication is not supported \u2014 for multi-region active-active, deploy separate independent secrets in each region and synchronize them via a custom Lambda triggered on PutSecretValue events; the synchronization Lambda assumes cross-region IAM roles to update peer secrets, ensuring consistency within seconds",
+        "Secrets Manager Multi-Region replicas \u2014 designate a primary region's secret; replicate to secondary regions via the ReplicateSecretToRegions API or console; replicas are read-only by default; updates to the primary auto-replicate; for active-active write needs, manage rotation in primary and let replicas track. Encryption: each region's replica uses a KMS key in that region (typically Multi-Region Keys for shared material)"
+      ],
+      "correct": 3,
+      "explanation": "Secrets Manager multi-region:\n\u2022 REPLICATION: primary secret in source region \u2192 replicated to one or more target regions.\n\u2022 Replicas are read-only by default; updates flow from primary to replicas automatically.\n\u2022 PROMOTION: in DR, promote a replica to primary if source region is down (manual operation).\n\u2022 ENCRYPTION: each region's replica encrypted with a KMS key in that region. Best practice: use Multi-Region Keys for shared key material across regions.\n\u2022 ROTATION: handle on primary; replicas track. For active-active write rotation, more complex \u2014 typically primary rotates, replicas pick up.\n\u2022 ACCESS: applications in each region read from the local replica \u2192 low latency; cross-region calls avoided.\n\nB: replication IS supported. C: DataSync isn't for Secrets Manager. D: cross-region IAM works but introduces latency on every fetch and breaks if source region is down.",
+      "pattern": "Multi-region secrets: Secrets Manager replication + Multi-Region KMS Keys; applications read from local replica; primary handles writes/rotation; DR plan promotes replica. For Parameter Store: Parameter Store doesn't have native replication; use SSM with cross-region copy via Lambda or maintain per-region parameters.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Secrets Manager replication",
+          "url": "https://docs.aws.amazon.com/secretsmanager/latest/userguide/replicate-existing-secret.html"
+        }
+      ]
+    },
+    {
+      "id": "enc016",
+      "scenario": "A team's compliance officer asks about KMS Key Policy vs IAM Policy for KMS access control. They want to know how the two interact.",
+      "question": "Select the TWO CORRECT statements about KMS access control.",
+      "choices": [
+        "KMS Grants are equivalent to bucket policies on S3 \u2014 they replace key policies for cross-account access",
+        "Key policies and IAM policies follow OR semantics \u2014 a principal needs either to have access. Cross-account access requires only the consumer's IAM policy",
+        "When the key policy DOES include the 'Enable IAM User Permissions' statement (Principal=root, Action=kms:*), it delegates access decisions to IAM \u2014 IAM identity policies in the same account can grant kms permissions; this is the default for keys created via console",
+        "IAM identity policies override key policies; if the IAM policy grants kms:Decrypt, the key policy is bypassed",
+        "Every KMS key has a KEY POLICY (mandatory, lives on the key resource itself); the key policy is the FOUNDATION of access \u2014 a key policy without a 'enable IAM User Permissions' clause means IAM identity policies cannot grant access to the key (key is locked to whoever the policy explicitly grants)"
+      ],
+      "correctMulti": [
+        2,
+        4
+      ],
+      "explanation": "KMS access control model:\n\u2022 KEY POLICY is mandatory and lives on the key. It is the SOURCE OF TRUTH.\n\u2022 IAM identity policies can grant kms permissions ONLY IF the key policy delegates to IAM (via the 'Enable IAM User Permissions' statement: Principal=arn:aws:iam::ACCT:root, Action=kms:*, Resource=*). Default key policies created via console include this.\n\u2022 If the key policy LACKS that delegation: only principals explicitly granted access in the key policy can use the key. IAM policies cannot help.\n\u2022 CROSS-ACCOUNT: key policy must grant the OTHER ACCOUNT (or its principals); the consumer ALSO needs IAM identity policy granting kms permissions (both required).\n\u2022 KMS GRANTS: separate construct \u2014 programmatic delegations of specific permissions to specific principals, time-limited, principal-scoped. Used internally by AWS services (RDS uses grants to access keys for storage encryption). Different from key policies.\n\nC is wrong (cross-account requires both). D is wrong (grants are not equivalent to key policies). E is wrong (IAM never overrides key policy).",
+      "pattern": "KMS access control: key policy is mandatory and is the foundation. Either (a) key policy enables IAM delegation (most common, allows IAM identity policies to work) OR (b) key policy lists principals explicitly (more locked-down). Cross-account: both key policy AND consumer IAM policy. Grants for service-internal delegations. CloudTrail every key use.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "KMS key policies",
+          "url": "https://docs.aws.amazon.com/kms/latest/developerguide/key-policies.html"
+        }
+      ]
+    },
+    {
+      "id": "enc017",
+      "scenario": "A team's S3 bucket holds 100 TB of sensitive data. They want to enable encryption AT REST with KMS. The bucket already exists with unencrypted objects.",
+      "question": "Which step is REQUIRED to encrypt the existing 100 TB?",
+      "choices": [
+        "Issue a single S3 sync command with the --sse aws:kms flag and S3 will re-encrypt objects in place without re-writing them",
+        "Enabling default bucket encryption automatically re-encrypts all existing objects in the bucket via an AWS-managed background process within 24-48 hours \u2014 S3 transparently handles existing-data encryption when default encryption is enabled, including verification and CloudTrail logging of each re-encryption operation",
+        "Enabling default bucket encryption affects only NEWLY-WRITTEN objects; existing unencrypted objects remain unencrypted. To encrypt existing data: use S3 Batch Operations with a copy-in-place job (CopyObject with the destination encryption header), or run a one-time batch process using S3 Inventory + Lambda. Plan for cost (CopyObject is a PUT) and time at 100 TB scale",
+        "S3 Object Lock automatically encrypts existing objects when enabled in compliance mode \u2014 Object Lock's underlying immutability mechanism includes encryption-at-rest as part of its WORM guarantees; one-step protection covering both encryption and immutability requirements"
+      ],
+      "correct": 2,
+      "explanation": "S3 default encryption behavior:\n\u2022 ENABLE DEFAULT ENCRYPTION on bucket: applies to NEW objects (PUT/COPY/uploads). Existing objects are unchanged.\n\u2022 EXISTING OBJECTS: must be re-written to encrypt. Patterns:\n  - S3 Batch Operations + copy-in-place: list objects (S3 Inventory or manifest), CopyObject each with destination encryption header. Native, scalable, AWS-managed.\n  - Lambda + S3 Inventory: list via Inventory CSV, Lambda copies each object.\n  - aws s3 cp / sync (CLI): copy with --sse aws:kms (rewrites the object).\n\u2022 COST: CopyObject = PUT request rate + (if changing storage class) potential transitions. At 100 TB, cost-significant; plan with S3 Storage Lens beforehand.\n\u2022 TIME: parallelizable via Batch Operations.\n\nB, C, D have factual errors. There's no automatic background re-encryption.",
+      "pattern": "Encrypt existing S3 data: S3 Batch Operations + CopyObject (canonical, scalable). Confirm via CloudTrail and S3 Inventory after. For ongoing prevention: enable default bucket encryption + SCP denying PutObject without encryption. KMS audit via CloudTrail.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "S3 default encryption",
+          "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-encryption.html"
+        }
+      ]
+    },
+    {
+      "id": "enc018",
+      "scenario": "A team's AWS Lambda function handles sensitive data. The Lambda environment variables contain a database password. The team learns that environment variables are visible to anyone with read access to the Lambda function.",
+      "question": "Which approach SECURES the Lambda secret access?",
+      "choices": [
+        "Hardcode the password in the Lambda function code; code is private to the function and not visible via lambda:GetFunctionConfiguration",
+        "Encrypt the environment variable value with KMS at rest (Lambda's optional environment variable encryption helper) AND restrict who can lambda:GetFunctionConfiguration; this keeps the password in env var but encrypted",
+        "Both A and B are valid: A is the more common production pattern (clean separation of secrets from code config, rotation, audit); B is acceptable for static secrets where rotation isn't needed and you want to minimize external dependencies",
+        "Store the password in AWS Secrets Manager; Lambda fetches via SDK (with the AWS Parameters and Secrets Extension for caching); IAM execution role allows secretsmanager:GetSecretValue on the specific secret; KMS encryption with a CMK; rotation enabled; OR use Parameter Store SecureString for simpler use cases \u2014 same pattern, different price/feature trade-off"
+      ],
+      "correct": 2,
+      "explanation": "Lambda secret patterns:\n\u2022 A \u2014 SECRETS MANAGER (or PARAMETER STORE SECURESTRING) FETCH: at runtime (with caching), Lambda calls Secrets Manager / Parameter Store. Pros: rotation, audit, IAM control, no secret in env. Cons: per-fetch API cost (mitigated by extension caching), latency.\n\u2022 B \u2014 ENV VAR + KMS HELPER: Lambda's 'Environment variable encryption' option uses a KMS CMK to encrypt the env var at rest. The Lambda runtime decrypts at execution. Restricts access via the KMS key policy. Useful for: simple static secrets without rotation needs, when external dependencies are undesirable. Drawback: console users with key+lambda permissions can still see decrypted value via console.\n\u2022 Both are valid; choose based on rotation needs and dependency tolerance.\n\nD is anti-pattern (hardcoded secrets are SCM-leaked, rotation impossible).",
+      "pattern": "Lambda secrets ladder: Secrets Manager + Lambda extension (production grade, rotation, audit) > Parameter Store SecureString + extension (cheaper, simpler) > KMS-encrypted env var (static secret, no rotation needed) > plain env var (config only, never secrets) > hardcoded (never).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda environment variable encryption",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html"
+        }
+      ]
+    },
+    {
+      "id": "enc019",
+      "scenario": "A company wants to enforce that ALL S3 buckets across the organization use SSE-KMS with a SPECIFIC KMS key (the org-approved data-encryption key, not random keys), preventing teams from using their own.",
+      "question": "Which mechanism ENFORCES this?",
+      "choices": [
+        "AWS Macie's encryption-key-compliance feature automatically enforces the use of approved KMS keys across all S3 buckets in the organization",
+        "Use AWS Resource Access Manager (RAM) to share a 'master encryption configuration' resource that all S3 buckets in the organization automatically inherit. The shared encryption-config resource includes the approved KMS key ARN, and any bucket created in the org inherits the configuration via the RAM share association",
+        "AWS WAF rules at the API level intercept s3:PutBucketEncryption calls and reject those using non-approved keys. The WAF inspection at the AWS API endpoint applies pattern matching on the request body to identify the KMS key ARN parameter and blocks calls with non-matching ARNs before they reach the S3 service",
+        "Layered enforcement: an SCP denying s3:PutBucketEncryption when the KMS key ARN doesn't match the approved set (via condition on s3:x-amz-server-side-encryption-aws-kms-key-id); bucket-level default encryption pre-configured via CloudFormation StackSets; plus a Config rule s3-default-encryption-kms verifying configurations match"
+      ],
+      "correct": 3,
+      "explanation": "Enforcing approved-KMS-key usage org-wide:\n\u2022 SCP layer (preventive): deny s3:PutBucketEncryption when the request's key parameter doesn't match the approved KMS key ARN. Use Condition: StringNotEquals on the relevant key param.\n\u2022 PROACTIVE setup: deploy default-encryption configuration to all buckets via CloudFormation StackSets (org-managed) \u2014 buckets created/updated through the StackSet pre-configure with the approved key.\n\u2022 DETECTIVE: Config rule s3-default-encryption-kms validates each bucket's default encryption uses the approved key.\n\u2022 PERIPHERAL: SCP deny on s3:CreateBucket without subsequent encryption configuration; or block public access SCP.\n\nB, C, D describe fabricated capabilities.",
+      "pattern": "Approved-key enforcement: SCP preventive (block non-approved keys) + IaC for default config + Config rule detective + auto-remediation. Layer with org-wide tags for ownership/cost. Audit via Audit Manager. The SCP must be carefully written to reference key ARNs (regional, account-specific) \u2014 typically use a Multi-Region Key for org-wide consistency.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "S3 bucket encryption with KMS keys",
+          "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html"
+        }
+      ]
+    },
+    {
+      "id": "enc020",
+      "scenario": "A KMS Multi-Region Key (MRK) has primary in us-east-1 and replica in eu-west-1. The key policy on the primary allows specific roles. A team wonders if changes to the primary's key policy automatically propagate to the replica.",
+      "question": "What is CORRECT about MRK key policies and rotation?",
+      "choices": [
+        "MRKs do not support automatic rotation; key material must be manually replicated across regions when rotation occurs. The rotation operation produces new key material in the primary region only, and the operator must explicitly trigger replication to each replica region to keep them aligned",
+        "MRK replicas have INDEPENDENT key policies \u2014 changes to the primary's key policy do NOT propagate to replicas; manage policies per-region for governance reasons (regional compliance differences). MRK replicas SHARE key material \u2014 when the primary rotates (or when material is replaced), replicas adopt the new material on next sync",
+        "MRK replicas mirror everything from the primary including key policy, tags, and aliases \u2014 single source of truth in primary. Replicas are read-only mirrors of all properties, so any policy or tag change at the primary propagates within seconds to every replica region without operator intervention",
+        "MRK replicas have independent key material from the primary; rotation is per-replica, and ciphertexts encrypted with the primary may not decrypt at the replica because the underlying material is region-specific. This independence is the design intent so each region can have its own key lifecycle"
+      ],
+      "correct": 1,
+      "explanation": "MRK semantics:\n\u2022 KEY MATERIAL: shared across primary and all replicas. Critical for cross-region decryption (encrypt in primary's region, decrypt in any replica's region).\n\u2022 KEY POLICY: INDEPENDENT per replica. Allows per-region governance differences (e.g., EU-side has GDPR-driven access restrictions).\n\u2022 ALIAS: per region (typically use the same alias name in each region for consistency, but they're independent objects).\n\u2022 ROTATION: when automatic rotation triggers on the primary, all replicas adopt the new key material on next sync.\n\u2022 AUDIT: each region's CloudTrail logs its own KMS calls.\n\nB is wrong (key policies are not mirrored). C is wrong (key material IS shared). D is wrong (MRKs do support rotation).",
+      "pattern": "MRK governance: shared material (data interop), independent policies (regional compliance), independent aliases. Rotation auto-syncs material across replicas. Use case: multi-region active-active apps, DynamoDB Global Tables, cross-region S3 replication, Aurora Global with encryption continuity. Plan key policy management per region.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Working with multi-region keys",
+          "url": "https://docs.aws.amazon.com/kms/latest/developerguide/multi-region-keys-manage.html"
+        }
+      ]
+    }
+  ]
+}

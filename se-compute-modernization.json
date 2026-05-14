@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Compute Modernization",
+    "id": "compute-modernization",
+    "difficulty": "expert",
+    "description": "EC2, ECS/Fargate, EKS, Lambda, App Runner, Batch. Compute platform selection, container orchestration, serverless tradeoffs."
+  },
+  "questions": [
+    {
+      "id": "cmod001",
+      "scenario": "A team is choosing a container orchestrator for a new microservices application. They evaluate ECS (Fargate or EC2) vs EKS. They have no Kubernetes expertise but expect to grow the platform.",
+      "question": "Which guidance is CORRECT for ECS vs EKS choice?",
+      "choices": [
+        "EKS is always preferable because it's based on open-source Kubernetes; ECS is being deprecated in favor of EKS",
+        "ECS: AWS-native, simpler to operate, integrates tightly with AWS services (ALB, IAM, CloudWatch, AppMesh/Lattice), task and service abstractions; Fargate launch type removes node management. EKS: managed Kubernetes; benefits from K8s ecosystem (Helm, operators, CRDs, multi-cloud portability); steeper learning curve. CHOOSE ECS for AWS-only, simpler operational profile, smaller team. CHOOSE EKS for K8s ecosystem, multi-cloud, complex deployment patterns",
+        "ECS is always preferable for cost reasons; EKS is significantly more expensive due to the Kubernetes API server fees ($73/month per cluster) plus the operational cost of running CoreDNS and aws-node DaemonSets on every node. For workloads not requiring the K8s ecosystem, the additional EKS cost is unjustified",
+        "ECS and EKS are functionally identical at the API level since AWS unified them under the AWS Container API in 2023; choose between them based primarily on AWS region availability \u2014 some newer regions only support EKS, while others have full ECS support \u2014 and on the team's preference for the AWS console UX"
+      ],
+      "correct": 1,
+      "explanation": "ECS vs EKS:\n\u2022 ECS (Elastic Container Service): AWS-native orchestrator. Concepts: task definition, task, service, cluster. Tight AWS integration: IAM task roles, ALB target groups, CloudWatch logs/metrics, Service Discovery via Cloud Map, ECS Service Connect, ECS Exec. Two launch types:\n  - FARGATE: serverless; no nodes to manage; per-task billing; simpler ops.\n  - EC2: you manage EC2 nodes; more control + cost optimization (Spot, RIs, Savings Plans).\n\u2022 EKS (Elastic Kubernetes Service): managed Kubernetes. K8s API and ecosystem (Helm, operators, CRDs, GitOps tooling like ArgoCD/Flux). Three compute options:\n  - SELF-MANAGED EC2 NODE GROUPS\n  - MANAGED NODE GROUPS\n  - FARGATE PROFILES\n\u2022 EKS K8S API SERVER FEE: $0.10/hour per cluster (~$73/mo). Worker compute charged separately.\n\u2022 AWS RECOMMENDATION: choose by team familiarity + ecosystem needs. ECS for AWS-only simpler. EKS for K8s portability and ecosystem.\n\nB, C, D have factual errors. ECS is not deprecated.",
+      "pattern": "Container platform decision tree: App Runner (just-my-app HTTP, simplest) \u2192 ECS Fargate (AWS-native, no nodes, more features) \u2192 ECS EC2 (cost optimization with Spot/RIs) \u2192 EKS Fargate (K8s API + serverless) \u2192 EKS managed nodes (full K8s, all options). Add Service Connect (ECS) or Lattice/Istio (EKS) for service mesh. Lambda for event-driven.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "ECS vs EKS comparison",
+          "url": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/Welcome.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod002",
+      "scenario": "A team's containerized workload runs on ECS Fargate. They want cost savings without sacrificing reliability for a workload that can tolerate interruptions (batch processing).",
+      "question": "Select the TWO Fargate cost-optimization mechanisms that apply to a steady production microservice with predictable baseline plus elastic burst.",
+      "choices": [
+        "Compute Savings Plans (1- or 3-year commitment on $/hr spend across Fargate, EC2, Lambda) \u2014 additional ~30% discount that applies to the steady-state baseline of always-running tasks",
+        "Fargate Spot \u2014 up to 70% cost reduction on Fargate compute; tasks may be interrupted with 2-minute warning; suitable for fault-tolerant elastic capacity above the steady baseline",
+        "AWS Fargate Cost Explorer auto-optimization \u2014 Cost Explorer automatically migrates Fargate tasks to lower-cost instances based on observed utilization patterns",
+        "Fargate Reserved Instances \u2014 1- or 3-year reservations on Fargate vCPU/memory capacity provide guaranteed price reduction equivalent to EC2 RIs with family-flexible coverage across task sizes",
+        "Fargate has no cost optimization features \u2014 it's a fixed per-vCPU/memory hourly rate without any discount mechanism; for cost optimization, migrate workloads to ECS EC2 launch type instead"
+      ],
+      "explanation": "(B) Fargate Spot delivers up to 70% on interruption-tolerant burst capacity. (A) Compute Savings Plans cover Fargate baseline at additional ~30%. Together they handle the predictable-baseline-plus-elastic-burst pattern. Wrong: (E) Fargate has no Reserved Instance product \u2014 the 'Fargate RI' construct doesn't exist. (C) There is no 'Fargate Cost Explorer auto-optimization' feature. (D) Compute Savings Plans DO apply to Fargate, contradicting this claim.",
+      "pattern": "Fargate cost = Compute SP for baseline + Fargate Spot for burst.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Fargate Spot",
+          "url": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-capacity-providers.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "cmod003",
+      "scenario": "A team uses Lambda for event-driven processing. Some functions experience cold-start latency that hurts user experience (synchronous API calls). The cold-start hit is 1-2 seconds.",
+      "question": "Select the TWO mechanisms that REDUCE Lambda cold-start latency.",
+      "choices": [
+        "Use Lambda's ProvisionedKeepalive feature \u2014 set keepalive=true on the function configuration and Lambda keeps the execution environments warm indefinitely without per-execution charges",
+        "SnapStart for Java/Python/.NET \u2014 snapshots initialized environments and reuses them at scale; no separate cost for warm environments; Java cold-start reduced approximately 10x",
+        "Lambda has no built-in cold-start mitigation; the only path to sub-100ms latency is to migrate to ECS Fargate with always-running tasks behind an ALB",
+        "Provisioned Concurrency \u2014 pre-initializes a configured number of execution environments; new invocations route to ready environments without cold-start at the cost of per-environment-hour billing",
+        "Increase Lambda memory to maximum (10 GB) \u2014 at maximum memory, Lambda functions run on dedicated hardware that eliminates cold-starts entirely"
+      ],
+      "explanation": "(D) Provisioned Concurrency directly addresses cold-start by pre-warming environments. (B) SnapStart snapshots initialized environments for fast start (especially Java/Python/.NET) without the per-environment-hour cost of Provisioned Concurrency. Wrong: (E) Memory allocation provides more CPU but doesn't eliminate cold-starts on dedicated hardware. (C) Lambda has multiple cold-start mitigation features (Provisioned Concurrency, SnapStart, larger memory for faster init). (A) The 'ProvisionedKeepalive' feature does not exist.",
+      "pattern": "Lambda cold-start: Provisioned Concurrency (warm) + SnapStart (snapshot-based for Java/Python/.NET).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda Provisioned Concurrency",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/provisioned-concurrency.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "cmod004",
+      "scenario": "A team needs to run periodic batch jobs: daily ETL (1 hour, lots of memory), monthly reports (8 hours, GPU). They want managed scheduling, dependency management, mixed compute (CPU + GPU).",
+      "question": "Which AWS service is PURPOSE-BUILT for mixed-compute batch?",
+      "choices": [
+        "Amazon EMR \u2014 EMR is the AWS-recommended batch scheduler with built-in dependency management and mixed-compute support across CPU and GPU instance types. EMR Steps support job dependencies and arbitrary container payloads, making it suitable for general batch workloads beyond Hadoop/Spark",
+        "AWS Step Functions alone \u2014 Step Functions is the AWS-recommended batch scheduler with built-in support for CPU, GPU, and arbitrary compute via Lambda integration. The .waitForTaskToken pattern lets Step Functions wait for arbitrary external compute completion, making it the all-in-one orchestrator",
+        "AWS Lambda with EventBridge schedule rules \u2014 schedule Lambda for periodic batch via cron expressions; for GPU workloads, Lambda supports GPU runtime via the LambdaGPU container image base, allowing GPU-accelerated batch processing within the standard Lambda execution model",
+        "AWS Batch \u2014 managed batch job scheduler; submits jobs to queues with priority; provisions compute (Fargate, EC2 on-demand, EC2 Spot, GPU instances) to match queue requirements via compute environments; supports job dependencies (job A must finish before B); array jobs for parallel processing; integrates with Step Functions for complex DAG orchestration"
+      ],
+      "correct": 3,
+      "explanation": "AWS Batch:\n\u2022 Purpose-built batch job scheduler.\n\u2022 JOBS: submitted to queues with priority. Job definition specifies container image, vCPU/memory/GPU requirements, IAM role, environment variables.\n\u2022 COMPUTE ENVIRONMENTS: pools that fulfill queue requirements. Types:\n  - FARGATE / FARGATE SPOT: serverless, ideal for short jobs.\n  - EC2 on-demand or Spot: more cost-efficient for long jobs; supports GPU instances (p3, p4, g5).\n  - EKS-backed Batch (newer): jobs run as K8s pods.\n\u2022 JOB DEPENDENCIES: job A depends on job B; Batch schedules accordingly.\n\u2022 ARRAY JOBS: parallel processing of similar jobs (e.g., process N files).\n\u2022 ORCHESTRATION: Step Functions for complex DAGs spanning Batch + Lambda + Glue.\n\u2022 USE CASES: ML training, financial simulations, scientific computing, ETL.\n\nB: Step Functions orchestrates but doesn't provision compute. C: Lambda is for \u226415min, no GPU. D: EMR is for Spark/Hadoop specifically; Batch is broader.",
+      "pattern": "Batch compute on AWS: AWS Batch for arbitrary container batch jobs (mixed CPU/GPU). EMR/Glue for Spark ETL. Step Functions for orchestrating multi-step workflows that may include Batch jobs. Lambda for short stateless tasks. Choose by workload character: containerized batch \u2192 Batch; data processing \u2192 EMR/Glue; serverless tasks \u2192 Lambda.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Batch",
+          "url": "https://docs.aws.amazon.com/batch/latest/userguide/what-is-batch.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod005",
+      "scenario": "A team's EKS cluster needs to scale pods based on application load. Default Cluster Autoscaler (CA) is slow to add nodes (>5 min) for traffic spikes.",
+      "question": "Which faster autoscaler ALTERNATIVES fit EKS?",
+      "choices": [
+        "Cluster Autoscaler (CA) is the only AWS-supported EKS autoscaler; Karpenter is for self-managed K8s outside EKS",
+        "Use AWS Auto Scaling Groups directly without an autoscaler \u2014 ASG's standard scaling policies handle pod-driven scaling",
+        "Karpenter \u2014 open-source node autoscaler designed for fast scale-up (under 60s for new node ready); evaluates pod requirements and provisions ideal instance types directly via EC2 RunInstances, bypassing ASG indirection",
+        "EKS has built-in autoscaling that requires no addon \u2014 pods automatically scale to fit cluster nodes"
+      ],
+      "correct": 2,
+      "explanation": "EKS pod-driven node autoscaling:\n\u2022 KARPENTER (recommended for new EKS clusters): open-source AWS-developed autoscaler. Bypasses Auto Scaling Groups; calls EC2 RunInstances directly with the right instance type for pending pods. Provisions in <60s typically. Supports diverse instance types (replaces multi-ASG with one Karpenter provisioner), Spot, Graviton, capacity reservations. Consolidates underutilized nodes automatically.\n\u2022 CLUSTER AUTOSCALER (CA): older but still used. Operates on ASGs (one per instance type/AZ); slower (multiple API calls + ASG provisioning chain); requires multi-ASG setup for instance diversity.\n\u2022 HPA (Horizontal Pod Autoscaler): scales pod replicas based on metrics (CPU, memory, custom). Different layer \u2014 pod count, not nodes.\n\u2022 VPA (Vertical Pod Autoscaler): adjusts pod CPU/memory requests.\n\u2022 KEDA: event-driven pod autoscaling (queue length, etc.).\n\nB is wrong (Karpenter works on EKS). C: pods do not auto-scale cluster size without an autoscaler. D: ASG alone doesn't react to pod scheduling pressure.",
+      "pattern": "EKS scaling stack: Karpenter (fast node autoscaling, pod-aware, modern) + HPA (replica scaling on metrics) + KEDA (event-driven HPA) + VPA (pod size right-sizing). Cluster Autoscaler (legacy) still works. Combine: HPA scales pods \u2192 Karpenter adds nodes if pending pods \u2192 consolidation removes idle nodes.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Karpenter on EKS",
+          "url": "https://docs.aws.amazon.com/eks/latest/userguide/karpenter.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod006",
+      "scenario": "A team's Lambda function fails when handling a specific input. They want to catch the failed event for analysis without retrying it indefinitely.",
+      "question": "Which Lambda destinations FIT failed-event handling?",
+      "choices": [
+        "Lambda automatically routes failed events to the AWS Trash Bucket \u2014 a managed S3 bucket where AWS retains failed events for 30 days for debugging",
+        "ECS task placement strategies: 'binpack' minimizes instance count by packing tasks (cost-optimal), 'spread' distributes across AZs (resilience), 'random' is uniform. Combine with constraints (memberOf attribute) to pin tasks to specific instance types or AZs",
+        "AWS Lambda has no native failed-event handling; for retries beyond default, configure manual retry logic in the function code",
+        "Use AWS Step Functions wrapping every Lambda \u2014 Step Functions' Catch state captures errors; native Lambda has no equivalent"
+      ],
+      "correct": 1,
+      "explanation": "Lambda destinations:\n\u2022 ASYNC INVOCATION DESTINATIONS: configure on each function's async config:\n  - ON SUCCESS: SQS, SNS, EventBridge, Lambda \u2014 for chaining workflows.\n  - ON FAILURE: same destinations \u2014 captures event + failure context after MaximumRetryAttempts (default 2 retries).\n\u2022 EVENT SOURCE MAPPING DESTINATIONS (Kinesis/DynamoDB Streams, SQS, MSK):\n  - ON FAILURE: SQS or SNS for failed batch metadata (shard, sequence range, error).\n\u2022 DLQ (legacy): also a fallback option for async invocations (set on function config); destinations are newer/recommended.\n\u2022 PATTERN: failed events to SQS \u2192 Lambda processor + investigation tooling.\n\nB is wrong (destinations exist). C is fabricated. D: works but Lambda destinations is the simpler native pattern.",
+      "pattern": "Lambda error handling: destinations for async (on-failure SQS/SNS/EventBridge/Lambda); event source mapping options (Bisect, MaxRetries, MaxAge, on-failure destination); X-Ray tracing for diagnosis; CloudWatch alarms on Errors metric. For retry-with-backoff workflows, Step Functions catches and orchestrates retries.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda destinations",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/invocation-async.html#invocation-async-destinations"
+        }
+      ]
+    },
+    {
+      "id": "cmod007",
+      "scenario": "A team's ECS cluster runs many small containers. They notice EC2 instance utilization is low (~30%); many instances are running because containers don't pack densely.",
+      "question": "Which ECS strategies INCREASE EC2 utilization?",
+      "choices": [
+        "ECS automatically packs tasks at 100% utilization across the cluster's EC2 instances; the 30% reading must be incorrect, likely due to a misconfigured CloudWatch metric dimension. Verify the Reserved Memory and Reserved CPU metric filters and the cluster's instance dimension",
+        "ECS Service Auto Scaling with target-tracking on the right signal \u2014 CPU/memory for compute-bound, ALBRequestCountPerTarget for request-bound services. Combine with capacity providers mixing Fargate Spot and Fargate for cost. Set min/max task counts as guardrails",
+        "Increase EC2 instance size to the largest available (e.g., r7i.48xlarge) \u2014 larger instances inherently have higher utilization than smaller ones because the ECS scheduler can pack more tasks per instance, reducing the per-instance fixed overhead and improving the utilization fraction",
+        "ECS doesn't support cluster bin-packing of tasks across EC2 instances \u2014 switch to EKS where the Kubernetes scheduler handles dense packing automatically via its native NodeAffinity and resource-request semantics. ECS is fundamentally less efficient than EKS at task placement"
+      ],
+      "correct": 1,
+      "explanation": "ECS bin-packing optimization:\n\u2022 CAPACITY PROVIDERS + TARGET CAPACITY: ECS managed scaling adjusts ASG to maintain target utilization (e.g., 90% \u2014 leaves 10% headroom for new tasks). Pre-2019 model had only ASG-driven scaling.\n\u2022 TASK SIZING: review task definition CPU/memory reservations vs CloudWatch actuals. Right-size to reduce over-provisioning.\n\u2022 PLACEMENT STRATEGIES: spread (across AZ for HA), binpack (cram tasks into fewest instances), random.\n\u2022 DIVERSE INSTANCE TYPES: Spot fleet with multiple instance types reduces interruption risk + better packing.\n\u2022 FARGATE alternative: per-task billing \u2014 utilization concept doesn't apply per-instance; pay only for what tasks actually use.\n\u2022 MIXED: Fargate for variable + EC2 for steady predictable.\n\nB is wrong (ECS does pack tasks; capacity providers help). C: larger instances don't auto-improve utilization; depends on workload. D is wrong.",
+      "pattern": "ECS cluster efficiency: capacity providers + target utilization + right-sized tasks + bin-pack placement strategy + diverse instance types + Spot for interruptible. For very variable load, Fargate. For stable steady load, EC2 with Reserved Instances or Compute Savings Plans + Spot fleet.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "ECS Capacity Providers",
+          "url": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cluster-capacity-providers.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod008",
+      "scenario": "A team's EKS workload needs persistent storage for stateful pods (databases, caches, file shares). They want managed storage that survives pod restarts.",
+      "question": "Select the TWO valid persistent storage options for EKS.",
+      "choices": [
+        "Amazon EBS volumes via the EBS CSI driver \u2014 block storage attached to pods; persists beyond pod lifetime; ReadWriteOnce (one node at a time); supports gp3/gp2/io1/io2; volume types map to performance tiers; survives node replacement via re-attachment",
+        "Amazon EFS via the EFS CSI driver \u2014 NFS-based shared file system; ReadWriteMany (multi-pod access); throughput modes (bursting, provisioned, elastic); regional availability across AZs; useful for shared media/configs",
+        "Lambda layers attached to each EKS pod \u2014 Layers provide persistent storage that survives pod restarts and is shared across the cluster",
+        "Use ECS task definitions with the persistent-volume flag \u2014 ECS pods automatically get persistent storage that survives restarts",
+        "Amazon S3 mounted as a POSIX file system on every pod via the S3 SDK with file system bindings \u2014 the AWS-recommended persistent storage for EKS"
+      ],
+      "correctMulti": [
+        0,
+        1
+      ],
+      "explanation": "Persistent storage on EKS:\n\u2022 EBS CSI DRIVER: dynamically provisions EBS volumes for pods. ReadWriteOnce \u2014 one pod (or node) at a time. Volume types: gp3 (general), io2/io1 (high IOPS), st1 (throughput-optimized for big reads), sc1 (cold). Use for: stateful single-instance workloads (Postgres in K8s, Redis, etc.).\n\u2022 EFS CSI DRIVER: mounts EFS as a shared NFS file system. ReadWriteMany \u2014 many pods read/write concurrently. Throughput modes: bursting (default), provisioned, elastic (auto-scaling). Use for: shared configs, media, log aggregation, ML training data.\n\u2022 FSx CSI DRIVERS: FSx for Lustre (HPC), FSx for NetApp ONTAP (enterprise NAS), FSx for OpenZFS, FSx for Windows.\n\u2022 S3 MOUNTPOINT for S3 (bucket as file system) \u2014 emerging; for read-heavy data lake patterns.\n\nC: ECS terminology (not EKS); also, ECS persistent volumes ARE supported (e.g., EBS for ECS). D: S3 isn't natively a POSIX FS for general use (Mountpoint exists but with limitations). E is fabricated.",
+      "pattern": "EKS storage: EBS CSI for single-pod block, EFS CSI for shared file, FSx CSI for specialized (Lustre/ONTAP/etc.), Mountpoint for S3 for read-heavy patterns. Use StorageClass to define defaults; PersistentVolumeClaim per workload. Backup via snapshot APIs (AWS Backup integrates).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "EKS storage",
+          "url": "https://docs.aws.amazon.com/eks/latest/userguide/storage.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod009",
+      "scenario": "A company runs many EC2 workloads with predictable steady utilization. They want to maximize cost savings on these reserved capacity needs.",
+      "question": "Select the TWO commitment-based discount programs that provide the deepest savings on steady-state EC2 spend.",
+      "choices": [
+        "EC2 Reserved Instances (Standard, 3-year, all-upfront) \u2014 up to ~72% off on-demand but locked to specific instance type/region; suitable when instance choice is certain",
+        "EC2 Spot Instances are the cheapest option for any workload regardless of predictability \u2014 Spot provides up to 90% off on-demand and is suitable for steady production workloads previously requiring Reserved Instances",
+        "Reserved Instances and Savings Plans have been deprecated; AWS uses on-demand pricing exclusively for new workloads via the 2024 pricing simplification",
+        "AWS provides automatic discount tiers based on monthly spend \u2014 the more you spend, the bigger the discount up to 30% above $1M/month, replacing manual reservations and Savings Plans",
+        "Compute Savings Plans (3-year, all-upfront) \u2014 up to ~66% off; flexible across EC2/Fargate/Lambda and across instance types; suitable when flexibility matters more than the additional 6% discount"
+      ],
+      "explanation": "(A) Standard 3-year all-upfront RIs provide the deepest single-discount tier (~72%) at the cost of instance lock-in. (E) Compute Savings Plans (3-year all-upfront) provide ~66% with significant flexibility. The two together address the certainty/flexibility tradeoff for steady-state spend. Wrong: (B) Spot is for interruptible workloads, not the canonical commitment-discount answer for steady-state baseline. (D) AWS does not provide automatic spend-tier discounts as the primary commitment mechanism. (C) RIs and Savings Plans have NOT been deprecated.",
+      "pattern": "EC2 commitment discounts: Standard 3y RI (deepest, type-locked) or Compute SP 3y (slightly less, flexible).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "EC2 Savings Plans",
+          "url": "https://docs.aws.amazon.com/savingsplans/latest/userguide/what-is-savings-plans.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        4
+      ]
+    },
+    {
+      "id": "cmod010",
+      "scenario": "A team wants to run a CI/CD pipeline that builds and tests containers. They want managed build infrastructure with no servers to manage.",
+      "question": "Which AWS service is PURPOSE-BUILT for managed builds?",
+      "choices": [
+        "AWS CodeBuild \u2014 fully-managed build service; runs builds in ephemeral containers (Linux or Windows); supports Docker-in-Docker for container builds; integrates with CodePipeline for orchestration, ECR for container push, S3 for artifact storage; pay per build-minute; supports custom Docker images for build environments",
+        "Amazon EC2 with Auto Scaling \u2014 provision EC2 instances with build agents (Jenkins, Buildkite, etc.) that run on schedule via the ASG's scheduled actions. This is the AWS-recommended pattern for serverless builds because it scales to zero when no builds are queued and avoids per-build-minute charges",
+        "AWS CodeStar \u2014 CodeStar handles all CI/CD aspects including build infrastructure; CodeBuild is for legacy single-build workflows. CodeStar's project templates wire up source, build, and deploy with sensible defaults and replace the need to configure CodeBuild directly for most use cases",
+        "AWS Lambda \u2014 Lambda is the AWS-recommended build service for containers; it supports up to 15 minutes of build time per invocation and integrates directly with ECR for the resulting image push. The Lambda Container Image feature includes a Build mode that compiles source into images during the function's invocation"
+      ],
+      "correct": 0,
+      "explanation": "AWS CodeBuild:\n\u2022 Managed build service. No servers to provision.\n\u2022 ENVIRONMENTS: AWS-managed Docker images (Linux Ubuntu, Amazon Linux, Windows) with common tools pre-installed; or BYO Docker images.\n\u2022 BUILD SPEC: buildspec.yml in source repo defines phases (install, pre-build, build, post-build), commands, artifacts.\n\u2022 CONTAINER BUILDS: privileged mode for Docker-in-Docker (build/push container images).\n\u2022 INTEGRATIONS: CodePipeline, GitHub/GitHub Enterprise/CodeCommit/Bitbucket sources, ECR target, S3 artifacts, CloudWatch Logs.\n\u2022 CONCURRENCY: parallel builds.\n\u2022 CACHING: S3 cache or local cache for incremental builds.\n\u2022 PRICING: per build-minute by compute size.\n\nB: Lambda for builds is awkward (15-min limit, no Docker-in-Docker easily). C: EC2 build agents are the pre-CodeBuild manual approach. D: CodeStar is being deprecated; CodeBuild is the canonical build service.",
+      "pattern": "CI/CD on AWS: CodeBuild (build) + CodeDeploy (deploy) + CodePipeline (orchestration) + CodeArtifact (artifacts) + ECR (containers) + GitHub Actions / Jenkins as alternatives. CodeStar deprecated. For Kubernetes: also Argo CD, Flux. Source: CodeCommit (deprecating?), GitHub, Bitbucket.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS CodeBuild",
+          "url": "https://docs.aws.amazon.com/codebuild/latest/userguide/welcome.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod011",
+      "scenario": "A team runs Lambda functions that connect to RDS Aurora. Each invocation has overhead for database connection establishment. The team has tried RDS Proxy but wants to evaluate other options.",
+      "question": "Select the TWO mechanisms that REDUCE Lambda-to-database connection overhead.",
+      "choices": [
+        "Use Lambda Provisioned Concurrency exclusively \u2014 provisioned environments share connections automatically across invocations without needing RDS Proxy or Data API",
+        "RDS Proxy \u2014 managed connection pooler that minimizes per-invocation connection overhead; supports IAM auth and works with Aurora MySQL/PostgreSQL and RDS engines",
+        "Aurora Data API \u2014 HTTP-based query interface for Aurora Serverless and Aurora MySQL/PostgreSQL; no persistent connection needed since each invocation makes an HTTP call",
+        "Migrate Lambda to ECS Fargate \u2014 Fargate tasks have persistent connections so the cold-start connection overhead isn't an issue regardless of pool configuration",
+        "Lambda has built-in database connection pooling \u2014 set pool_size in environment variables and Lambda's runtime maintains a connection pool across invocations within the same execution environment"
+      ],
+      "explanation": "(B) RDS Proxy is the canonical connection-pooling answer for Lambda + RDS/Aurora. (C) Aurora Data API eliminates persistent-connection requirements via HTTP-based queries \u2014 different tradeoff (HTTP overhead vs no connection management). Both are valid Lambda-to-DB overhead reductions. Wrong: (E) Lambda has no built-in DB connection pooling. (D) Migrating to Fargate is a workload re-architecture, not a Lambda overhead reduction. (A) Provisioned Concurrency keeps environments warm but doesn't share connections across multiple environments under concurrent load.",
+      "pattern": "Lambda + DB overhead: RDS Proxy (connection pooling) or Aurora Data API (HTTP, stateless).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora Data API",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/data-api.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "cmod012",
+      "scenario": "A team's Lambda function processes images. The function is RAM-intensive (5 GB) and CPU-heavy (image processing). They want optimal cost/performance.",
+      "question": "Which Lambda configuration choices OPTIMIZE this workload?",
+      "choices": [
+        "Set Lambda timeout to maximum (15 minutes) to allow enough time for image processing \u2014 longer timeout reduces cost because Lambda bills per-millisecond and a longer timeout lets a single invocation handle more work. The longer timeout amortizes the per-invocation cold-start cost over more processing",
+        "Lambda always uses on-demand CPU regardless of memory configuration; memory size only affects the RAM allocation, not CPU. For CPU-bound image processing, the only path to acceptable performance is to migrate from Lambda to ECS Fargate where vCPU is configurable independently",
+        "Use App Runner for simple HTTP services (auto build/deploy from source/image, auto scaling, no infrastructure). Use ECS Fargate for production microservices needing fine control over networking, IAM, autoscaling. Use EKS only when Kubernetes API surface is required",
+        "Lambda has no GPU support \u2014 for image processing workloads requiring GPU acceleration (deep learning, real-time encoding), exclusively use ECS with GPU-enabled EC2 instance types. Lambda's CPU-only execution model is unsuitable for any GPU-accelerated workload regardless of memory configuration"
+      ],
+      "correct": 2,
+      "explanation": "Lambda optimization for compute-heavy workloads:\n\u2022 MEMORY = vCPU/network: Lambda memory setting (128 MB to 10 GB) determines proportional vCPU and network bandwidth. Higher memory \u2192 more vCPU \u2192 faster execution. Often a sweet spot: doubling memory may halve execution time, neutral or net cost-positive at LARGER memories.\n\u2022 POWER TUNING: open-source AWS Lambda Power Tuning tool (Step Functions-based). Runs the function at different memory sizes; charts cost vs duration; finds optimal.\n\u2022 ARM/GRAVITON: ~20% cheaper, often equal or faster for many workloads (especially memory-intensive).\n\u2022 CONTAINER IMAGES: runtime up to 10 GB image; useful for image-processing libraries like FFmpeg, OpenCV.\n\u2022 STREAMING RESPONSE: response streaming for time-to-first-byte improvement.\n\u2022 EPHEMERAL STORAGE: /tmp can be sized up to 10 GB.\n\nB is wrong: memory IS the CPU dial. C: timeout doesn't affect cost; cost is per ms of execution. D: Lambda has no GPU but isn't unsuitable for CPU-bound image processing within 15 min.",
+      "pattern": "Lambda performance tuning: memory determines vCPU/network (use Power Tuning), Graviton ARM (~20% cost+perf), container images (up to 10GB for big deps), ephemeral /tmp (up to 10GB), response streaming for TTFB, SnapStart for Java/Python/.NET cold-start. For >15min or GPU, choose Fargate or Batch.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda Power Tuning",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/configuration-function-common.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod013",
+      "scenario": "A team is moving to containers. They have legacy applications on EC2 that need to be containerized but app changes are off-limits. They want a tool that takes EC2-running apps and produces container images.",
+      "question": "Which AWS service is PURPOSE-BUILT for app containerization?",
+      "choices": [
+        "AWS DMS for Apps \u2014 Database Migration Service has an Apps mode that converts running EC2 applications to ECS tasks via the same agent-based replication model that DMS uses for databases, with the application binaries and configuration as the migration target",
+        "AWS Migration Hub Refactor Spaces \u2014 refactors EC2 apps into microservices by automatically splitting them into containers based on observed traffic patterns. Refactor Spaces uses traffic analysis to identify service boundaries within a monolith, then containerizes each identified service",
+        "AWS Lambda Layers \u2014 package EC2 application binaries into Lambda layers for serverless execution. The application's dependencies and runtime are bundled into a layer, then a Lambda function uses the layer to invoke the original application logic without containerization",
+        "AWS App2Container (A2C) \u2014 analyzes a running .NET (Windows or Linux) or Java application on an EC2 instance or on-prem server; identifies app dependencies; generates a container image (Docker) and an ECS or EKS task/deployment manifest; useful for lift-and-shift to containers without rewriting the app"
+      ],
+      "correct": 3,
+      "explanation": "AWS App2Container (A2C):\n\u2022 Analyzes existing running applications on EC2 (or on-prem) running .NET (Linux or Windows) or Java.\n\u2022 DISCOVERY: scans for app processes, identifies dependencies (libraries, configs, runtime, environment variables).\n\u2022 PACKAGING: generates a Dockerfile and builds a container image.\n\u2022 DEPLOYMENT: produces ECS task definition + service or EKS deployment manifest, plus CloudFormation templates for full infrastructure.\n\u2022 POST-MIGRATION: app runs in container; networking + IAM mapped to AWS-native equivalents.\n\u2022 USE CASE: lift-and-shift legacy apps without rewriting code.\n\u2022 LIMITATIONS: best for stateless or simple stateful apps; complex multi-process or kernel-dependent workloads may need manual containerization.\n\nB: Migration Hub Refactor Spaces is for incremental refactoring (strangler pattern), not containerization automation. C: Lambda Layers don't run apps. D is fabricated.",
+      "pattern": "Containerization paths: App2Container (auto for .NET/Java EC2 apps), manual Dockerfile (full control), Buildpacks (Cloud Native Buildpacks for many languages), AWS Copilot CLI (ECS-focused dev experience). For unconventional apps, manual is the only option. Test thoroughly post-migration.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS App2Container",
+          "url": "https://docs.aws.amazon.com/app2container/latest/UserGuide/what-is-a2c.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod014",
+      "scenario": "A team's ECS service runs 50 tasks. They want zero-downtime deployments with safety: gradual rollout, automatic rollback on health check failures, and canary stages.",
+      "question": "Which ECS deployment options FIT?",
+      "choices": [
+        "Use AWS CodePipeline alone \u2014 Pipeline orchestrates ECS deployments with built-in canary stages, automatic rollback on CloudWatch alarms, and traffic shifting between task sets; no external deployment controller or CodeDeploy integration is needed because Pipeline natively manages ECS service updates with full canary semantics",
+        "ECS only supports basic rolling updates with no canary or blue/green capability; for production deployment safety with traffic shifting, automatic rollback on health checks, and staged canary releases, migrate workloads to EKS where the Argo Rollouts operator and Flagger provide the canary mechanisms ECS lacks",
+        "ECS has built-in canary deployments without external tooling \u2014 set deployment.canary=true in the service config along with deployment.canaryPercent and deployment.canaryDuration; ECS gradually shifts ALB target group weight from old to new task set and auto-rolls back on health check failures, replacing the need for CodeDeploy",
+        "ECS rolling update (default deployment controller) with healthChecks and minimum healthy percent / maximum percent settings \u2014 gradual replace tasks, ECS waits for new tasks to be healthy. ECS deployment controllers: ROLLING (default, simpler), CodeDeploy with ECS (BLUE/GREEN deployments \u2014 full new task set, traffic shift via ALB; supports linear/canary stages with CloudWatch alarm-driven rollback). For canary, prefer CodeDeploy blue/green with linear-50% or canary-10%-then-100% configs"
+      ],
+      "correct": 3,
+      "explanation": "ECS deployment options:\n\u2022 ECS ROLLING UPDATE (default): incrementally replaces old tasks with new. Configurable: minimum healthy percent (e.g., 50% \u2014 at least half tasks healthy during deploy), maximum percent (e.g., 200% \u2014 up to double during deploy). Health checks via ALB target group or task-level. Simple; no canary stages.\n\u2022 ECS WITH CODEDEPLOY (Blue/Green): creates new task set fully; CodeDeploy shifts ALB target group traffic from old to new in stages: ALL-AT-ONCE, LINEAR-1MIN, LINEAR-10PERCENT-EVERY-10MIN, CANARY-10PERCENT-5MIN-THEN-100. Auto-rollback on CloudWatch alarms (e.g., 5XX rate). Supports prevalidation (test traffic via test-listener).\n\u2022 ECS EXTERNAL deployment controller: third-party tooling integration.\n\u2022 OBSERVABILITY: ECS deployment events in CloudWatch, ALB target group health.\n\nB is wrong (ECS supports blue/green via CodeDeploy). C is fabricated. D: Pipeline orchestrates but the canary mechanism is in CodeDeploy's deployment controller for ECS.",
+      "pattern": "ECS deployment safety: rolling for simple, CodeDeploy blue/green for canary + auto-rollback. Configure: CloudWatch alarms on error rate / latency for rollback triggers; prevalidation hooks to test new version; minimum healthy percent ensures availability. For EKS, equivalent: Argo Rollouts, Flagger.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "ECS deployment types",
+          "url": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-types.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod015",
+      "scenario": "A team uses EKS managed node groups. They want to optimize node-level cost: mix Spot and on-demand, ensure critical pods always run, allow batch pods to use Spot.",
+      "question": "Select the TWO mechanisms that together enforce the on-demand-vs-Spot workload split on EKS.",
+      "choices": [
+        "Use AWS Spot Fleet outside EKS \u2014 Spot Fleet manages instance mix with workload routing automatically across on-demand and Spot",
+        "Pod-level scheduling via nodeSelector / nodeAffinity / taints+tolerations directing critical pods to on-demand nodes and batch pods to Spot, with Pod Disruption Budgets to limit eviction impact",
+        "Configure EKS Cluster Autoscaler with the spot-priority parameter \u2014 single setting splits workloads across on-demand and Spot based on the pod's QoS class",
+        "Multiple node groups: one with on-demand instances (or capacity-block reservations) for critical pods; one with Spot instances for interruptible pods, providing the underlying capacity separation",
+        "EKS automatically routes critical pods to on-demand nodes based on pod priority class and the AWS-managed CriticalAddonsOnly taint; no manual configuration needed"
+      ],
+      "explanation": "(D) Multiple node groups (on-demand for critical, Spot for interruptible) is the capacity-layer separation. (B) Pod-level scheduling primitives (nodeSelector/affinity, taints/tolerations, Pod Disruption Budgets) is the workload-layer routing. Together they implement the workload-aware split. Wrong: (E) EKS does not auto-route by priority class without explicit configuration. (A) Spot Fleet is an EC2 abstraction that doesn't integrate with EKS pod scheduling. (C) Cluster Autoscaler has no 'spot-priority parameter' that auto-splits by QoS.",
+      "pattern": "EKS Spot/on-demand split = node groups (capacity) + pod scheduling primitives (workload routing).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "EKS managed node groups",
+          "url": "https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "cmod016",
+      "scenario": "A team's Lambda function reads from an SQS queue. Sometimes message processing fails (downstream service issue). The team wants the message to retry with backoff, and after N failures move to a dead-letter queue.",
+      "question": "Which SQS + Lambda configuration FITS?",
+      "choices": [
+        "Use SQS Long Polling \u2014 Long Polling keeps messages in the queue until successfully processed, eliminating the need for a DLQ. With WaitTimeSeconds=20 on receive calls, failed processings result in the message reappearing in the queue after the visibility timeout, with built-in retry semantics",
+        "Configure Lambda's VisibilityRetry parameter (set in the event source mapping config to ExponentialBackoffWithJitter) \u2014 Lambda automatically delays retry of failed SQS messages by exponentially increasing backoff with jitter, with default starting at 1 second and doubling up to MaxBackoffSeconds (default 300); the message visibility extends automatically during retries",
+        "Lambda doesn't handle retries from SQS \u2014 failed messages are deleted from the queue and lost; for any retry behavior use Kinesis Data Streams instead, since Kinesis preserves message order and retries failed batches automatically until the message expires from the stream's retention window",
+        "SQS standard or FIFO queue with: visibility timeout (when Lambda receives a message, it's invisible to other consumers for N seconds \u2014 Lambda's processing window); MaxReceiveCount on the queue's redrive policy (after N failed processings, message moves to DLQ); a separate DLQ (SQS) for terminally-failed messages; Lambda's event source mapping with on-failure DESTINATION for batch-level failure metadata. Backoff: SQS has VisibilityTimeoutAutomaticIncrease via Redrive; for explicit backoff, use Step Functions workflow"
+      ],
+      "correct": 3,
+      "explanation": "SQS + Lambda failure handling:\n\u2022 VISIBILITY TIMEOUT: when Lambda receives a message, SQS hides it from other consumers for the timeout period. If Lambda doesn't successfully process and delete within timeout, the message becomes visible again (retry).\n\u2022 MAXRECEIVECOUNT (redrive policy): after N visible-then-not-deleted cycles, message automatically moves to DLQ.\n\u2022 DLQ: separate SQS queue for terminally-failed messages. Investigate, manually reprocess, etc.\n\u2022 EVENT SOURCE MAPPING ON-FAILURE DESTINATION: batch-level metadata for failures (which messages, error info).\n\u2022 REPORT BATCH ITEM FAILURES: Lambda function returns a list of message IDs that failed within a batch; only those retry, rest are deleted.\n\u2022 BACKOFF: SQS doesn't have native exponential backoff between retries (visibility timeout is the same each retry). For explicit backoff, use Step Functions or move messages to a delayed queue.\n\nB is wrong (Lambda + SQS retries are well-supported). C is fabricated. D: Long Polling reduces empty receives but doesn't replace DLQ.",
+      "pattern": "SQS + Lambda resilience: visibility timeout + MaxReceiveCount + DLQ + ReportBatchItemFailures + on-failure destination. For exponential backoff, Step Functions wraps the workflow. Monitor: ApproximateAgeOfOldestMessage, NumberOfMessagesVisible, DLQ depth via CloudWatch alarms.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda + SQS event source",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod017",
+      "scenario": "A team wants to migrate from on-prem VMware to AWS. They have 200 VMs, varying configurations. They want a managed migration tool that handles agent installation, replication, testing, and cutover.",
+      "question": "Which AWS service FITS large-scale VM migration?",
+      "choices": [
+        "AWS Server Migration Service (SMS) \u2014 older service; deprecated in favor of MGN; new migrations should use MGN",
+        "AWS Application Migration Service (MGN, formerly CloudEndure) \u2014 install MGN replication agent on source VMs; continuously replicates block-level data to AWS; test-launch VMs in AWS for validation; cutover when ready; supports physical, virtual (VMware, Hyper-V), and cloud sources; minimal downtime",
+        "Both A and B are valid: MGN for ongoing replication-based migration with low downtime; SMS for one-time snapshot-based migration. SMS is being deprecated and AWS recommends MGN for all new migrations",
+        "AWS DataSync \u2014 DataSync handles VM migration including agent management, replication, and cutover for VMware sources"
+      ],
+      "correct": 2,
+      "explanation": "VM migration on AWS:\n\u2022 AWS APPLICATION MIGRATION SERVICE (MGN, since 2021, formerly CloudEndure): canonical service. Continuous block-level replication. Source: physical, VMware, Hyper-V, AWS, other clouds. Replication agent on each source. Test in AWS before cutover. Low cutover downtime (minutes typical).\n\u2022 AWS SERVER MIGRATION SERVICE (SMS): older. Snapshot-based replication via VMware vSphere connector. Being phased out; AWS recommends MGN for new migrations.\n\u2022 AWS APP2CONTAINER (A2C): containerization, not VM migration.\n\u2022 AWS MIGRATION HUB: orchestration / progress tracking dashboard for multiple migration tools.\n\u2022 AWS DATASYNC: file transfer (NAS, S3), not VM migration.\n\nC is the unified correct answer. D is wrong (DataSync isn't for VMs).",
+      "pattern": "VM migration: MGN (modern, continuous replication, low downtime). SMS (legacy, snapshot-based \u2014 being phased out). Migration Hub for orchestration. Combine with: DMS for databases, App2Container for containerization, Refactor Spaces for incremental refactor.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Application Migration Service",
+          "url": "https://docs.aws.amazon.com/mgn/latest/ug/what-is-application-migration-service.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod018",
+      "scenario": "A team's Lambda function needs to be deployed across multiple regions for low-latency global access. They want consistent deployments and easy rollback.",
+      "question": "Which approach FITS multi-region Lambda deployment?",
+      "choices": [
+        "Lambda functions are regional resources; deploy independent function copies to each region via IaC (SAM, CDK, CloudFormation StackSets, or Terraform) from a central pipeline; reuse the same code package via S3 cross-region replication. For global API endpoints use Lambda@Edge, OR API Gateway with regional endpoints + Route 53 latency-based routing, OR CloudFront with origin groups for multi-region failover; CodeDeploy supports staged rollout per region",
+        "Configure the Lambda function's region setting to 'global' in the function configuration \u2014 this replicates the function across all regions",
+        "Use Lambda@Edge for everything \u2014 Lambda@Edge runs at all CloudFront edge locations and is the AWS-recommended path for any multi-region Lambda deployment. The single Lambda@Edge deployment is automatically replicated to every CloudFront edge worldwide, providing global function coverage",
+        "Lambda functions are global resources by default \u2014 once deployed in any region, the AWS Lambda Global Replication service automatically replicates the function code, configuration, and execution policies to all enabled regions; invocations route to the nearest region transparently via AWS edge infrastructure"
+      ],
+      "correct": 0,
+      "explanation": "Multi-region Lambda:\n\u2022 Lambda is REGIONAL \u2014 each region is a separate function instance.\n\u2022 MULTI-REGION DEPLOYMENT: replicate via IaC (SAM, CDK, CloudFormation StackSets, Terraform). Build once, deploy to each region.\n\u2022 PACKAGE DISTRIBUTION: S3 Cross-Region Replication of the code zip; or central build artifact distributed.\n\u2022 ROUTING:\n  - Lambda@Edge / CloudFront Functions: code runs at CloudFront edge globally (good for header manipulation, simple logic).\n  - API Gateway regional endpoints + Route 53 latency routing: each region's API Gateway invokes its local Lambda; Route 53 directs users to lowest-latency region.\n  - CloudFront with multi-region origin groups: failover between regional origins.\n\u2022 ROLLBACK: per-region; CodeDeploy supports staged deployments (region-by-region rollouts).\n\nB is wrong (Lambda is regional). C: Lambda@Edge has restrictions (5s/30s execution, limited runtimes). D is fabricated.",
+      "pattern": "Multi-region serverless: regional Lambda + multi-region IaC + Route 53 latency routing or CloudFront. Lambda@Edge for edge logic with restrictions. For global state: DynamoDB Global Tables. For active-active patterns: replicate functions, route per region. Test failover regularly.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Multi-region Lambda deployment",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/lambda-cross-region.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod019",
+      "scenario": "A team has a Lambda function that needs to reach an RDS instance in a private VPC. They've added Lambda VPC config. Lambda still can't reach the internet (for a third-party API call).",
+      "question": "What is LIKELY happening, and what is the FIX?",
+      "choices": [
+        "Lambda in VPC requires the SecurityGroupAllowAllOutbound flag \u2014 set this to true to enable internet egress",
+        "Lambda VPC configuration disables both AWS service access and internet access by default; disable VPC config entirely to restore connectivity to AWS services and the internet, then use IAM authentication and security groups for access control instead \u2014 VPC attachment is incompatible with most Lambda use cases",
+        "Lambda attached to a VPC with private subnets only loses default internet egress \u2014 Lambda's ENIs in private subnets can't reach the public internet. Fix: deploy a NAT Gateway in a public subnet of the VPC and route the private subnets' default route (0.0.0.0/0) through it. Alternative for AWS service traffic: VPC Endpoints (Gateway endpoints for S3/DynamoDB; Interface endpoints for many AWS APIs); for the third-party API specifically, NAT Gateway is required",
+        "Lambda automatically has internet access via AWS-managed routes regardless of VPC configuration; check the third-party API endpoint URL for typos. The Lambda runtime maintains a separate egress path through the AWS-managed Internet Gateway that's invisible to the customer's VPC routing configuration"
+      ],
+      "correct": 2,
+      "explanation": "Lambda in VPC + internet access:\n\u2022 Without VPC config: Lambda runs in AWS-managed network with default internet access via AWS infrastructure.\n\u2022 WITH VPC config: Lambda creates ENIs in your VPC subnets. Same routing rules as EC2 in those subnets apply.\n\u2022 PRIVATE SUBNETS only: no internet (default route doesn't exist or points to no IGW).\n\u2022 FIX: VPC architecture with public + private subnets. NAT Gateway in public subnet (with route to IGW). Private subnet route table: default route 0.0.0.0/0 \u2192 NAT Gateway. Lambda ENIs in private subnet egress via NAT.\n\u2022 AWS SERVICE ACCESS: from VPC, AWS services need either NAT Gateway (egress) or VPC Endpoints (private). Gateway endpoints (S3, DynamoDB) are free; Interface endpoints are paid (Hourly + per-GB).\n\u2022 ALTERNATIVE: Lambda outside VPC + use IAM auth to access RDS via public endpoint (less common; not preferred for security).\n\nB, C, D have factual errors.",
+      "pattern": "Lambda VPC architecture: Lambda in private subnets + NAT Gateway in public subnets for internet (unavoidable cost) + VPC endpoints for AWS services (S3/DDB Gateway free, others Interface paid). For mostly-AWS-only Lambda, Endpoints are cheaper at scale than NAT data charges. ENI quotas: 1 per Lambda concurrency (manage with appropriate subnet sizing).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda VPC and internet access",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html"
+        }
+      ]
+    },
+    {
+      "id": "cmod020",
+      "scenario": "A team's ECS cluster runs with EC2 launch type. They want to know how to securely pass secrets to tasks (DB passwords, API keys) without baking them into images or task definitions.",
+      "question": "Which ECS feature SECURELY INJECTS secrets?",
+      "choices": [
+        "Use AWS Cognito to issue per-task secrets \u2014 Cognito tokens act as ephemeral secrets that ECS injects automatically",
+        "ECS task definition's 'secrets' field \u2014 references Secrets Manager secrets or Parameter Store SecureStrings by ARN; ECS retrieves at task start, injects as environment variables (or files via secretOptions); IAM task role needs secretsmanager:GetSecretValue or ssm:GetParameters; KMS key permissions for decryption; values not exposed in task definition or ECS API",
+        "Mount AWS S3 bucket containing secrets at task start \u2014 S3 with SSE-KMS encryption provides secret-grade protection for ECS, and the bucket can be mounted into the container's filesystem via the ECS task's volumesFrom directive. The secret values are read from the mounted bucket at runtime",
+        "ECS task definition's 'env' field with the encrypted=true flag \u2014 env vars marked encrypted are decrypted by ECS at runtime using the task's KMS key. The encrypted flag tells ECS to treat the value as a SecureString and decrypt it before injecting into the container environment"
+      ],
+      "correct": 1,
+      "explanation": "ECS secret injection:\n\u2022 TASK DEFINITION 'secrets' field: array of {name: ENV_VAR_NAME, valueFrom: secret-ARN}. valueFrom can be:\n  - Secrets Manager ARN (full or specific JSON path: arn:aws:secretsmanager:...:secret:my-secret:DB_PASSWORD::)\n  - Parameter Store ARN (SecureString or String)\n\u2022 AT TASK START: ECS Agent retrieves the secret values, injects as environment variables in the container.\n\u2022 IAM TASK EXECUTION ROLE: needs secretsmanager:GetSecretValue (or ssm:GetParameters), kms:Decrypt for the relevant KMS key.\n\u2022 AUDIT: CloudTrail logs the secret retrieval.\n\u2022 ALSO secretOptions for log driver options (e.g., splunk-token) injected similarly.\n\nB is fabricated. C: S3 mount works for files but isn't the canonical secret pattern. D: Cognito isn't for ECS secrets.",
+      "pattern": "ECS secrets: task definition's 'secrets' field referencing Secrets Manager or Parameter Store; IAM task execution role with retrieval permissions; KMS for encryption. For Lambda: similar via env vars from Secrets Manager or Parameter Store + Lambda Extension for caching. Never bake secrets in container images or commit them to source.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "ECS task secrets",
+          "url": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,458 @@
+{
+  "meta": {
+    "cluster": "Resilience & DR",
+    "id": "resilience-dr",
+    "difficulty": "expert",
+    "description": "Multi-AZ, Multi-Region, Backup, Resilience Hub, FIS, Route 53 health. RTO/RPO, DR strategies, backup, chaos engineering."
+  },
+  "questions": [
+    {
+      "id": "rdr001",
+      "scenario": "A regional retailer's order management system runs in us-east-1. Business has set RTO=1 hour, RPO=15 minutes for a hypothetical us-east-1 outage. The platform is steady-state ~$8K/month in compute; the CFO has approved up to ~$3K/month additional for DR. The architecture is: ALB \u2192 ECS Fargate (50 tasks) \u2192 RDS Aurora PostgreSQL \u2192 ElastiCache Redis. Average data velocity is ~200 writes/sec.",
+      "question": "Select the TWO components of the Warm Standby DR pattern that fit the budget envelope.",
+      "choices": [
+        "Pilot Light: only data replication; no compute pre-provisioned in the secondary region; on disaster, build the entire compute layer from scratch",
+        "ECS Fargate at scaled-down (e.g., 25%) capacity in the secondary region, ready to scale to 100% on disaster \u2014 preserves the application tier without paying full standby cost",
+        "Multi-Site Active-Active: full production capacity in the secondary region serving live traffic \u2014 eliminates failover risk by operating both regions concurrently",
+        "Aurora Global Database with full reader instance in the secondary region \u2014 provides sub-second cross-region replication and ~1 minute managed failover at moderate cost",
+        "Backup-and-Restore: nightly snapshots to the secondary region with restore performed only at disaster time \u2014 lowest cost but RTO of hours"
+      ],
+      "explanation": "(D) Aurora Global with full reader is the warm-standby data layer. (B) Fargate at scaled-down capacity is the warm-standby compute layer. Both characterize Warm Standby's middle-ground cost/RTO/RPO profile. Wrong: (A) Pilot Light is a different (lower-cost, higher-RTO) DR strategy. (C) Multi-Site Active-Active is the most expensive DR strategy and exceeds the budget envelope. (E) Backup-and-Restore is the lowest-cost DR with the highest RTO.",
+      "pattern": "Warm Standby = Aurora Global (data) + Fargate at scaled-down capacity (compute).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS DR strategies",
+          "url": "https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "rdr002",
+      "scenario": "A SaaS application currently runs in us-east-1 with a single-region Aurora PostgreSQL cluster (Multi-AZ enabled). The customer-success team reports that during a 12-minute AZ networking issue last quarter, the app saw read latency spike but stayed available. Leadership now wants to harden against full us-east-1 region failure. They DO NOT need active-active \u2014 read traffic is regional and writes are infrequent (~50/sec). The architecture review highlights that the current monthly cost of the Aurora cluster is $1,200 and the team wants to know the trade-offs of adding regional protection.",
+      "question": "Select the TWO statements that correctly describe what regional resilience adds beyond Aurora Multi-AZ.",
+      "choices": [
+        "Aurora Global Database requires the application to use a single writer endpoint that resolves to whichever region is currently primary; secondary regions are read-only and write-forwarding is unsupported",
+        "Multi-AZ already handles regional failures because the standby instance can be relocated to a healthy AZ in another region automatically when the source region is unhealthy; Aurora Global is only needed for sub-millisecond cross-region read latency",
+        "Aurora Global Database supports both managed planned switchover (zero data loss, used for relocation or maintenance) and managed unplanned failover (used in actual disaster, may have small data loss bounded by replication lag at the moment of failure)",
+        "Adding Aurora Global to an existing single-region Multi-AZ cluster provides regional protection at no additional Aurora compute cost \u2014 the secondary region's storage replicates from the primary cluster's compute without provisioning a separate writer or reader instance",
+        "Multi-AZ provides synchronous replication across AZs within one region with sub-second failover; for region-level events (regulatory geography, regional service degradation lasting hours), a separate Aurora Global Database replica in a second region is required. Aurora Global typical replication lag is <1 second, so RPO across regions is also sub-second under normal operation"
+      ],
+      "correctMulti": [
+        2,
+        4
+      ],
+      "explanation": "Multi-AZ vs Multi-Region:\n\u2022 Multi-AZ: AZ-level failure tolerance within ONE region. Synchronous replication, sub-second failover. Covers ~99% of operational disruptions. The 12-min AZ event from the scenario was already handled by Multi-AZ \u2014 that's expected behavior.\n\u2022 Multi-Region (Aurora Global Database): adds region-level protection. <1s replication lag. Two failover modes: planned switchover (zero data loss) and unplanned failover (RPO bounded by replication lag, typically <1s).\n\nC is wrong on the cost claim: a secondary region in Aurora Global REQUIRES at least one DB instance (you can choose a smaller instance class for cost optimization, but it's not free). Storage cost is a meaningful additional spend even with a small instance.\n\nD is wrong: Multi-AZ does NOT span regions. Standbys are within the same region's other AZs.\n\nE is partially wrong on the writer claim: Aurora Global Database DOES support write forwarding from secondary regions (writes get forwarded to the primary), so apps in secondary regions can issue writes via the local endpoint with the forwarding option enabled.\n\nPattern: in this scenario the team should weigh whether the cost of Global Database (one secondary instance + storage + cross-region data transfer) is justified given that Multi-AZ already handles AZ events. Regional events are rare; the question is whether the business needs the additional protection.",
+      "pattern": "Multi-AZ as production baseline; Multi-Region as opt-in for explicit regional resilience. Aurora Global Database for relational; DynamoDB Global Tables for NoSQL; Multi-Region Access Points for S3. Cost-justify against actual regional-failure exposure (often low for many workloads). The hardest part is the application layer \u2014 Lambda/ECS/secrets/config also need to be multi-region, not just data.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora Global Database",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr003",
+      "scenario": "A team uses Aurora MySQL Multi-AZ for their primary OLTP database. They executed a planned failover during a maintenance window and observed: the failover completed in ~25 seconds, the cluster endpoint resolved to the new writer immediately, but their application threw 'connection refused' errors for ~80 seconds before recovering. Application logs show the application was attempting connections during the entire failover window. The team wants to reduce client-perceived downtime to under 10 seconds for the next planned failover.",
+      "question": "Which combination of changes addresses the client-perceived downtime?",
+      "choices": [
+        "Add RDS Proxy in front of the cluster \u2014 Proxy maintains backend connections through the failover transparently to the application, and Proxy's failover handling completes within ~5 seconds without requiring client DNS refresh",
+        "Reduce the JDBC connection-pool's DNS TTL cache (Java's networkaddress.cache.ttl, default ~30s in many JVMs) to match Aurora's cluster endpoint TTL (5s); add application-side retry with exponential backoff on transient connection errors; the 80s gap was the JVM caching the old DNS entry past the failover",
+        "Increase Aurora's failover-tier priority on the standby instance to 0 (highest), and pre-warm the standby's buffer pool by directing some read traffic to it via the reader endpoint; this reduces the post-failover warmup time the application experiences",
+        "Migrate from Aurora Multi-AZ to Aurora Multi-AZ DB Cluster (3-instance configuration with 2 readable standbys) \u2014 DB Cluster's failover semantics use a static endpoint that doesn't require DNS update on failover, eliminating the DNS-cache problem"
+      ],
+      "correct": 1,
+      "explanation": "The 80-second gap is a DNS-cache problem on the client side, not an Aurora problem. Aurora completed in 25s; the cluster endpoint DNS updated; but the JVM's default DNS cache (often 30s, sometimes infinite for security reasons) held the old IP \u2014 the application kept trying to connect to the failed-over instance.\n\nA correctly diagnoses and fixes this: lower the JVM DNS TTL cache + retry logic on transient errors. This is the canonical Aurora client-side hardening guidance.\n\nC is also a real and effective answer \u2014 RDS Proxy DOES handle failover transparently. The reason A is the BETTER answer here: the team already has working infrastructure, and the root cause is client-side DNS caching. Adding RDS Proxy is a bigger change (proxy in path, additional cost, connection-pinning considerations) than tuning DNS TTL. Proxy is a great option if there are OTHER reasons (Lambda + Aurora connection pooling, IAM auth) \u2014 but here, the simplest fix matches the actual cause.\n\nB confuses Multi-AZ DB Cluster: it's a real Aurora deployment option (3 instances, 2 readable standbys), but it doesn't 'eliminate the DNS-cache problem' \u2014 the cluster endpoint still uses DNS resolution. The 'static endpoint' claim is fabricated.\n\nD is partially real (failover tier and pre-warming are real concepts) but doesn't address the 80-second issue. Pre-warming reduces post-failover query latency, not connection-establishment time.",
+      "pattern": "Aurora client-side hardening: short DNS TTL (cluster endpoint default is 5s \u2014 don't override), short JVM/SDK DNS cache TTL, application retry with exponential backoff on transient connection errors. RDS Proxy when you also need: connection pooling for Lambda, IAM auth, transparent failover for many short-lived clients. Multi-AZ DB Cluster (3-instance) for tighter durability + read scaling \u2014 different problem.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Connection management for Aurora",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Overview.Endpoints.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr004",
+      "scenario": "A team operates a public API serving global users via Route 53. The setup: two regional ALBs (us-east-1 and eu-west-1), Route 53 latency-based routing splitting traffic. Both regions are independently healthy, and behind each ALB are ECS services across multiple AZs. Last week, eu-west-1's backend ECS service had a deployment that left half the tasks failing health checks; the ALB removed unhealthy targets and continued serving on the surviving tasks. However, Route 53 was still sending eu-region users to eu-west-1 and they experienced elevated latency due to the reduced capacity. The team wants Route 53 to fail OVER (not just within-region) when a regional deployment goes bad.",
+      "question": "Select the TWO Route 53 features that move users away from a region with degraded but not fully-failed capacity.",
+      "choices": [
+        "Route 53 latency-routing with the BackoffOnLatencyDegradation flag \u2014 Route 53 measures end-to-end latency to each regional endpoint and automatically biases routing away from regions where measured latency exceeds the configured threshold",
+        "CloudWatch alarm-driven Route 53 health checks tied to a custom application metric (e.g., p95 latency, 5xx rate) \u2014 when the alarm fires for sustained latency degradation, Route 53 treats the regional record as unhealthy and routes users to the alternate region",
+        "Calculated health checks combining: a per-target-group health check (queries ALB's healthy host count metric via CloudWatch alarm-based Route 53 health check) and an external endpoint health check (synthetic GET on the public API). When the calculated health check returns unhealthy due to insufficient healthy hosts, Route 53 excludes the regional record from latency-based answers",
+        "Route 53 Application Recovery Controller (ARC) \u2014 managed service for cross-region routing controls; ARC routing controls give explicit on/off switches per regional record, letting on-call engineers gracefully shift traffic away from a degraded region without waiting for health-check thresholds",
+        "Route 53 weighted routing with auto-rebalance \u2014 when a regional record's CloudWatch alarm enters ALARM state, Route 53 automatically reduces that record's weight by 50% and increases the alternate region's weight proportionally, providing graceful traffic shedding"
+      ],
+      "correctMulti": [
+        1,
+        2
+      ],
+      "explanation": "The scenario is about graceful region-level removal when capacity is degraded but the ALB itself is still 'healthy' (it's serving on surviving tasks). Two real mechanisms address this:\n\nA: calculated health check combining ALB healthy-host-count metric + synthetic endpoint check. CloudWatch alarms can monitor ALB target group HealthyHostCount; Route 53 has a 'CloudWatch alarm' health check type that flips on alarm state. Combined health check goes unhealthy when capacity is insufficient \u2192 Route 53 removes regional record.\n\nB: same primitive (CloudWatch alarm-based health check) but tied to an application-level metric like p95 latency or 5xx rate. Same mechanism, different signal.\n\nC describes Route 53 Application Recovery Controller (ARC) \u2014 a real service. ARC gives explicit routing control switches that operators can flip during incidents. Correct concept, but it's an OPERATOR-DRIVEN tool (requires manual or automation-driven action), not the AUTOMATIC failure response the scenario asks about. Could be valid for some interpretations of the question, but the question says 'move users away when degraded' \u2014 which implies automatic. Still, ARC is a real and reasonable answer; B is more aligned with the auto-detection framing.\n\nD is fabricated: 'auto-rebalance' weighted routing isn't a Route 53 feature. Weighted routing has fixed weights; you reduce them manually or via API.\n\nE is fabricated: 'BackoffOnLatencyDegradation' isn't a real flag. Latency routing measures latency to AWS regions (not your endpoints) and routes accordingly; it doesn't measure your service's latency or auto-bias on degradation.",
+      "pattern": "Route 53 advanced health checks: endpoint (HTTP/HTTPS/TCP), CloudWatch alarm-based (any CloudWatch metric), and calculated (boolean combination). The CloudWatch alarm path is the bridge to application-aware routing \u2014 define an alarm on whatever signal matters (target group health, p95 latency, error rate, custom metric) and tie a Route 53 health check to it. Route 53 ARC for operator-driven traffic shifts. Weighted/latency/failover/geolocation policies all respect health checks.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Route 53 health checks and CloudWatch alarms",
+          "url": "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-failover.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr005",
+      "scenario": "A regulated financial-services company has 80 AWS accounts across business units. Compliance requires: (a) backups of all RDS, Aurora, EBS, EFS, DynamoDB resources; (b) backups must be stored in a separate account from the workload; (c) backups must be immutable for the 7-year retention period (no admin can delete during retention); (d) periodic restore testing to prove backups are usable; (e) annual evidence package showing all controls are met. The audit team rejects 'each team manages their own backups' as a model.",
+      "question": "Select the TWO AWS Backup configurations required for compliance-grade backup immutability.",
+      "choices": [
+        "AWS Backup Restore Testing \u2014 periodic automated restore validation; not strictly required for immutability but proves the backups are usable",
+        "AWS Backup with delegated administrator (in a dedicated audit account) and backup plans applied at the OU level \u2014 centralized governance across the org",
+        "S3 Object Lock applied to the underlying backup storage \u2014 Object Lock makes the backup files immutable at the S3 layer regardless of AWS Backup configuration",
+        "AWS Backup with IAM permission boundaries on backup-admin roles preventing modification of backup plans \u2014 boundaries provide the immutability via IAM",
+        "Vault Lock in COMPLIANCE mode \u2014 vaults become immutable for the retention period, no admin override (even root cannot delete or shorten retention)"
+      ],
+      "explanation": "(B) Delegated admin with OU-level plans gives centralized governance. (E) Vault Lock COMPLIANCE mode is the actual immutability mechanism \u2014 no admin override. Wrong: (D) Permission boundaries can be bypassed by changing them; not immutability. (C) S3 Object Lock applies to S3 buckets, not to AWS Backup vaults \u2014 different primitive. (A) Restore testing is a complement but not part of immutability.",
+      "pattern": "Compliance backup = AWS Backup delegated admin + Vault Lock COMPLIANCE mode.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Backup Vault Lock",
+          "url": "https://docs.aws.amazon.com/aws-backup/latest/devguide/vault-lock.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "rdr006",
+      "scenario": "A platform team manages 40 production applications across multiple AWS accounts. Each app team owns their own architecture, but the platform team is responsible for tracking 'are these apps actually meeting their stated RTO/RPO targets?' The current process is a quarterly spreadsheet review where app teams self-report. Findings are inconsistent and the CIO wants automated, architecture-driven assessment with continuous tracking.",
+      "question": "Which AWS approach delivers continuous architecture-driven resilience assessment?",
+      "choices": [
+        "AWS Well-Architected Tool with the Reliability Pillar review \u2014 define each application as a workload, complete the questionnaire (or have app teams complete it), receive a Reliability Pillar score and improvement plan; integrates with milestones to track over time",
+        "AWS Resilience Hub: define each application by its CloudFormation/Terraform/CDK stack or AppRegistry application; attach a resilience policy specifying RTO/RPO targets per disruption type (AZ, region, infrastructure, software); Resilience Hub assesses the architecture against the policy and produces a numeric score, identifies single points of failure, and recommends specific remediations; reassessment runs on schedule and on stack changes",
+        "AWS Audit Manager with the AWS Operational Best Practices framework \u2014 Audit Manager continuously collects evidence from Config, CloudTrail, and other sources; produces resilience-focused compliance reports comparable to RTO/RPO assessments",
+        "AWS Trusted Advisor's Service Limits and Fault Tolerance checks combined with Trusted Advisor Priority \u2014 produces a per-account fault-tolerance score and identifies resources without Multi-AZ, missing replicas, or single points of failure across the org"
+      ],
+      "correct": 1,
+      "explanation": "Working the requirements: 'automated, architecture-driven, continuous, RTO/RPO-targeted.'\n\nResilience Hub is purpose-built for exactly this: the input is the actual architecture (IaC stack), the policy is RTO/RPO targets, the output is a score and concrete recommendations. Reassessment runs on schedule and on changes \u2014 continuous tracking. This is the only service in the list whose primary purpose is application-level resilience assessment.\n\nB (Trusted Advisor): real and useful, but Trusted Advisor's fault-tolerance checks are RESOURCE-LEVEL (does this RDS have Multi-AZ, etc.) \u2014 not application-level RTO/RPO assessment. It identifies missing best practices but doesn't tell you 'this application meets its 1-hour RTO target.'\n\nC (Well-Architected Tool): also real, but the WA Tool is a QUESTIONNAIRE-based self-assessment. The team explicitly rejected self-reporting. WA Tool is broader (6 pillars) but less precise on the specific RTO/RPO architecture analysis.\n\nD (Audit Manager): real service, but Audit Manager's strength is compliance evidence collection (SOC 2, HIPAA, NIST). It's not architecture-driven resilience assessment. The 'AWS Operational Best Practices' framework exists but it's a Config-rules-based control set, not an RTO/RPO assessment engine.\n\nThe trap: B/C/D are all real services that touch resilience tangentially. Resilience Hub is the one specifically designed for the assessment pattern requested.",
+      "pattern": "Resilience tooling layering: Resilience Hub (application-level architecture-driven RTO/RPO assessment with scores and recommendations), Well-Architected Tool (broad questionnaire-based review across all 6 pillars), Trusted Advisor (resource-level checks: missing Multi-AZ, idle resources, etc.), AWS FIS (chaos validation of resilience claims), Audit Manager (compliance evidence). Combine: Resilience Hub assesses \u2192 FIS validates by injection \u2192 Audit Manager collects evidence.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Resilience Hub",
+          "url": "https://docs.aws.amazon.com/resilience-hub/latest/userguide/what-is.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr007",
+      "scenario": "A team's e-commerce checkout service is built on ECS Fargate behind an ALB, with Aurora PostgreSQL. Resilience Hub assessed the architecture and gave a score of 78/100, with one recommendation: 'Validate that the application handles instance termination gracefully.' Last incident review found that during a deployment, ECS task draining occasionally left orphaned in-flight requests when ALB deregistration timing didn't align with the request duration. The team wants to prove their app actually handles unplanned task termination correctly without waiting for a real incident.",
+      "question": "Which AWS Fault Injection Service experiment design FITS the validation goal?",
+      "choices": [
+        "FIS experiment template with aws:ec2:stop-instances targeting the ECS container instances, parameter force=true to simulate hardware failure; ALB will detect failed health checks and reroute to remaining instances",
+        "FIS experiment using aws:ssm:send-command to run shutdown -h now on Fargate tasks via SSM Session Manager, simulating OS-level termination signals; combine with CloudWatch Logs metric filters on application error log lines as stop conditions",
+        "FIS experiment template combining aws:ecs:stop-task and aws:rds:reboot-db-instances (Aurora primary) actions to simulate a compound failure scenario (task termination + database failover) \u2014 provides the most realistic chaos test",
+        "FIS experiment template with the aws:ecs:stop-task action targeting tasks tagged service=checkout, parameter terminationDelaySeconds=0 to simulate immediate stop (vs graceful draining), stop conditions using a CloudWatch alarm on the ALB target group's HTTPCode_ELB_5XX_Count exceeding a threshold (auto-rollback if real customer impact), run during low-traffic window with on-call observing"
+      ],
+      "correct": 3,
+      "explanation": "Working the goal: validate that the app handles unplanned task termination, specifically the deregistration-vs-request-duration timing.\n\nA is the precise experiment: stop ECS tasks with no graceful drain delay, watch for 5xx error rate via CloudWatch alarm as the stop condition (auto-rollback if it actually impacts customers), run during low-traffic. This is the exact FIS pattern for ECS task stop testing \u2014 aws:ecs:stop-task is the right action.\n\nB is wrong because the architecture is FARGATE \u2014 there are no container instances to stop. aws:ec2:stop-instances is for EC2-launch-type ECS or standalone EC2. Trap: Fargate-vs-EC2 distinction.\n\nC is wrong because Fargate doesn't expose SSM Session Manager to tasks \u2014 Session Manager works on EC2 instances and ECS Exec uses a different mechanism. The action 'shutdown' on a Fargate task isn't how Fargate task termination works.\n\nD over-complicates. 'Compound failures are more realistic' is a tempting argument, but the scenario's specific concern is task termination handling \u2014 adding RDS failover muddies the test (you wouldn't know which failure caused observed behavior). Good chaos engineering principle: isolate one variable per experiment. Compound experiments come AFTER isolated experiments validate each component.\n\nFIS experiments need stop conditions (CloudWatch alarms) for safety; A includes that, the others don't explicitly.",
+      "pattern": "FIS experiment design: identify the specific failure mode you want to validate, pick the SMALLEST action that reproduces it, set CloudWatch alarm-based stop conditions (auto-rollback if the experiment causes real customer impact), run in non-prod first then prod with on-call observing. Match action to architecture: aws:ecs:stop-task for ECS tasks (works on Fargate AND EC2), aws:ec2:stop-instances for EC2, aws:rds:reboot-db-instances for RDS, etc. Compound failures only after isolated tests pass.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS FIS ECS actions",
+          "url": "https://docs.aws.amazon.com/fis/latest/userguide/fis-actions-reference.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr008",
+      "scenario": "A team migrated their static-asset bucket to S3 and enabled versioning. Six months later, an admin accidentally ran a script that issued DeleteObject on every object in the bucket (root cause: a glob pattern in a cleanup script went wrong). Versioning meant the objects became 'delete markers' rather than truly deleted, and the team recovered by removing the delete markers. The CTO wants the bucket hardened so this can NEVER happen again, even if root credentials are compromised. The bucket also serves as the immutable record-keeping store for a regulated audit trail (7-year retention required, SEC 17a-4 compliance).",
+      "question": "Which configuration prevents both accidental and malicious destruction for the regulatory retention period?",
+      "choices": [
+        "Configure AWS Backup with continuous protection of the S3 bucket, vault in a separate account with Vault Lock Compliance mode at 7-year retention; from the Backup vault, the data is restorable even if the source bucket is deleted; bucket policy on the source can remain permissive",
+        "Enable S3 Versioning + MFA Delete + bucket policy denying s3:DeleteObject and s3:DeleteObjectVersion to all principals except a specific break-glass role that requires MFA; combined with S3 Cross-Region Replication to a versioning-enabled secondary bucket for resilience",
+        "Enable S3 Object Lock in Compliance mode at bucket-create time (Object Lock requires versioning and must be enabled at bucket creation; cannot be retrofitted), with a default retention of 7 years; objects committed cannot be deleted or overwritten by ANY principal (including AWS root) until retention expires; combine with bucket policy denying s3:DeleteObjectVersion and s3:PutObjectLegalHold to prevent legal-hold manipulation",
+        "Enable S3 Object Lock in Governance mode with a default retention of 7 years; while Governance mode includes a BypassGovernanceRetention permission, restrict that permission via SCP to deny all principals \u2014 this provides the same protection as Compliance mode with operational flexibility for legitimate exceptions"
+      ],
+      "correct": 2,
+      "explanation": "Working the constraints: 'NEVER happen again, even with root compromise' AND 'SEC 17a-4 compliance' \u2014 these together mandate Compliance mode (not Governance).\n\nA correctly identifies: Compliance mode = no override path, even by root. The 7-year default retention combined with bucket policy denying legal-hold manipulation closes the major attack vectors. Note the gotcha: Object Lock must be enabled at bucket-create time; you cannot retrofit it onto an existing bucket. (You'd have to migrate objects to a new bucket.)\n\nB is the SOPHISTICATED TRAP: Governance mode + SCP-restricted bypass permission. Looks like it provides equivalent protection. Why it's still wrong:\n\u2022 SCPs can be modified (by management account principal not subject to SCPs).\n\u2022 If management account is compromised, SCP can be removed and BypassGovernanceRetention used.\n\u2022 SEC 17a-4 specifically requires immutability that 'no person can override' \u2014 Governance mode's bypass mechanism (even if SCP-blocked) doesn't satisfy the regulatory text. Compliance mode's lack of bypass IS the regulatory feature.\n\nC: MFA Delete + restrictive bucket policy is the pre-Object-Lock approach. It can be bypassed by someone with root credentials (root can disable MFA Delete) and bucket policies can be modified by sufficiently-privileged principals. Doesn't meet the regulatory requirement.\n\nD: AWS Backup continuous protection for S3 is real, but it doesn't make the SOURCE bucket immutable \u2014 it adds a recoverable copy. The CTO requirement was 'never happen again,' which is about preventing the destructive action in the first place. Backup is recovery, not prevention.",
+      "pattern": "S3 immutability tiers: Object Lock COMPLIANCE mode (regulatory-grade, no override, must be set at bucket-create \u2014 irreversible decision), Object Lock GOVERNANCE mode (admin-bypassable; useful but not for regulatory immutability), Versioning + bucket policies + MFA Delete (best-effort, bypassable by sufficiently-privileged principals). For regulated retention (SEC 17a-4, FINRA, CFTC, HIPAA): Compliance mode is the only fully-compliant option. Pair with KMS encryption (multi-region key for cross-region redundancy) and AWS Backup as additional layer.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "S3 Object Lock",
+          "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr009",
+      "scenario": "A high-throughput trading platform writes ~3,000 transactions/sec to DynamoDB during market hours. The CTO mandates RPO=0 (no transaction loss). The application team is debating whether DynamoDB's native features can meet this or whether they need to build a custom dual-write solution.",
+      "question": "Select the TWO statements that are correctly nuanced about DynamoDB and zero-RPO.",
+      "choices": [
+        "DynamoDB Global Tables uses synchronous cross-region replication with two-phase commit, providing RPO=0 across all regions. Acknowledged writes are guaranteed to be in all regions before PutItem returns success",
+        "Point-In-Time Recovery (PITR) provides cross-region RPO=0 because the continuous backup captures every write in real-time to a separate region's storage layer with synchronous fan-out",
+        "DynamoDB writes within a region are durable across multiple AZs at acknowledgment time \u2014 once PutItem returns success, the write is durable to multiple AZs. Within-region RPO=0 is achieved by definition for acknowledged writes",
+        "DynamoDB Transactions (TransactWriteItems) provide cross-region RPO=0 within Global Tables \u2014 the transaction commits atomically to all replica regions before returning success, giving multi-region transactional consistency",
+        "Cross-region replication via DynamoDB Global Tables uses asynchronous replication with sub-second typical lag; in a true regional failure, writes that were acknowledged in the failing region but not yet propagated to other regions WILL be lost. Strict cross-region RPO=0 cannot be guaranteed by Global Tables alone"
+      ],
+      "correctMulti": [
+        2,
+        4
+      ],
+      "explanation": "Two important nuances:\n\nA: within a region, DynamoDB DOES achieve RPO=0 for acknowledged writes \u2014 the durability commitment is multi-AZ. This is often misunderstood; people add complexity assuming DynamoDB is only durable to one AZ until backup. It's not.\n\nB: cross-region is the harder problem. Global Tables replication is ASYNCHRONOUS (typical lag <1s, but it's still asynchronous). In a true region-loss event, writes acknowledged in the failing region but not yet replicated are lost. The CTO's RPO=0 mandate cannot be strictly met by Global Tables across regions.\n\nC is the seductive wrong answer \u2014 claims synchronous cross-region replication with 2PC. This is technically untrue and physically very difficult (cross-region 2PC adds intercontinental latency to every write). DynamoDB explicitly chose async replication for performance.\n\nD is wrong: PITR is in-region continuous backup, not cross-region.\n\nE is wrong: DynamoDB Transactions are SINGLE-REGION. They don't extend across Global Table replicas atomically.\n\nFor true cross-region RPO=0, the application must implement durable patterns: write to a SQS FIFO queue first (acknowledge to client), then atomically write to DynamoDB; the queue serves as a durable log that can replay. Or use Aurora Global Database with managed planned switchover (zero data loss for planned events; small loss for unplanned). True cross-region zero-RPO for hot writes is hard architecturally.",
+      "pattern": "DynamoDB RPO realities: in-region RPO=0 by default (multi-AZ durable on acknowledgment). Cross-region RPO is replication-lag-bounded (Global Tables async, typical <1s, not guaranteed). For strict cross-region zero-RPO, application-layer patterns: durable message queue as transactional log + idempotent processing + reconciliation, OR accept Aurora Global's planned-switchover semantics for relational data, OR design business processes to tolerate the small replication-lag window. Don't pretend async replication is synchronous.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB Global Tables consistency",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/globaltables.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr010",
+      "scenario": "A team has documented a disaster recovery runbook for their Aurora-based application: detect \u2192 promote secondary \u2192 update DNS \u2192 verify \u2192 notify. The runbook works in their quarterly tabletop exercises, but in the last actual minor regional event (a 20-minute API throttling issue in us-east-1), the on-call engineer hesitated to execute the runbook because they were uncertain whether the situation actually warranted failover. The team wants to make the runbook execution more reliable and less dependent on individual judgment under stress.",
+      "question": "Which combination IMPROVES runbook execution under stress?",
+      "choices": [
+        "Implement Route 53 Application Recovery Controller (ARC) with Readiness Checks and Routing Controls \u2014 Readiness Checks continuously verify the secondary region is ready to take traffic, and Routing Controls give a clean toggle for traffic shift, reducing the runbook to a single switch flip rather than dozens of manual steps",
+        "Migrate from Aurora Multi-AZ to Aurora Global Database with managed unplanned failover \u2014 managed failover removes the human-judgment step entirely because AWS makes the failover decision automatically when the primary region is unhealthy. The managed signal-detection-and-promotion eliminates the runbook stress problem at the source",
+        "Document the runbook in detail in a Confluence wiki and require the on-call to read through it monthly; the issue was insufficient familiarity rather than runbook design. Monthly tabletop exercises walking through the runbook end-to-end build the muscle memory needed for stress-time execution without requiring tool changes",
+        "Convert the runbook into AWS Systems Manager Incident Manager response plans with: predefined trigger criteria (CloudWatch alarms binding to AWS Health events for region-level signals), automation runbooks (SSM Automation documents for deterministic mechanical steps like Aurora promotion), engagement plans (auto-page on-call with severity), chat channels integration; the on-call's job becomes 'verify and approve automation steps' rather than 'execute every step manually'"
+      ],
+      "correct": 3,
+      "explanation": "The scenario is about REDUCING THE COGNITIVE LOAD on the on-call during an actual incident. The problem isn't the runbook content; it's that under stress, mechanical execution of many steps + the high-stakes 'should I even fail over?' decision combine to create hesitation.\n\nA addresses both: Incident Manager codifies the trigger criteria (so 'should I fail over?' has a more deterministic answer based on alarm state), and SSM Automation runbooks make the mechanical steps push-button rather than copy-paste-from-runbook. The on-call's cognitive load drops from 'execute 15 steps under pressure' to 'verify the situation and approve the automation.'\n\nB is wrong on the claim about Aurora Global managed failover: AWS does NOT automatically initiate managed unplanned failover for region-level events without your action. You initiate it via API; AWS executes the orchestrated failover. The human decision is still there. (Some confusion arises because Aurora Global makes the EXECUTION fast and managed; it doesn't remove the decision.)\n\nC misses the actual problem: even a perfectly-known runbook has the cognitive-load issue under stress. Practice helps but doesn't substitute for automation.\n\nD describes Route 53 ARC accurately. ARC is a real service with Readiness Checks and Routing Controls. It DOES help with the mechanical part of the failover (clean toggle for traffic shift) and adds confidence (Readiness Checks confirm the target is ready). But ARC alone doesn't address 'when should I trigger failover?' \u2014 it's a tool layer below decision-making. ARC + Incident Manager combined is a strong stack; ARC alone is partial.",
+      "pattern": "Runbook-as-code progression: text runbook \u2192 SSM Automation document (mechanical steps automated, on-call approves) \u2192 Incident Manager response plan (alarms trigger plan, escalation, automation, chat integration) \u2192 Route 53 ARC for cross-region traffic control with explicit gates. Test the automation regularly, not just the text. The goal is to eliminate cognitive load on rare events when stress is highest.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Systems Manager Incident Manager",
+          "url": "https://docs.aws.amazon.com/incident-manager/latest/userguide/what-is-incident-manager.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr011",
+      "scenario": "A SaaS B2B company's customers in Germany ask whether the company can offer them a 'data resident in EU' option AND a regional disaster-resilient deployment. The company currently runs in eu-west-1 (Ireland) only. They want to add a second EU region for resilience and offer customers regional active-active so latency is good and one-region-down doesn't impact them. The data model is heavy on transactional consistency: orders, invoices, account balances.",
+      "question": "What is the PRINCIPLED architectural answer for active-active across two EU regions for transactional data?",
+      "choices": [
+        "MemoryDB Multi-Region for the transactional data \u2014 MemoryDB's CRDT-based conflict-free replication provides strong consistency across regions for any data type. The CRDT model resolves cross-region conflicts deterministically without coordination, making it the technically-correct choice for active-active transactional workloads",
+        "DynamoDB Global Tables with multi-region active-active writes \u2014 DynamoDB's last-writer-wins conflict resolution is sufficient for any transactional workload because timestamps deterministically order conflicting writes. The microsecond-precision timestamps avoid ambiguity even at very high write rates across regions",
+        "True active-active for STRONG transactional consistency across regions is fundamentally hard \u2014 cross-region sync replication adds 10s of ms per write and conflict resolution is nontrivial. Practical patterns: (1) Aurora Global with Write Forwarding (single writer, multi-region reads); (2) shard tenants by 'home' region with failover (common SaaS pattern); (3) DynamoDB Global Tables only if last-writer-wins is acceptable",
+        "Aurora Global Database with both regions writable via Write Forwarding \u2014 Aurora Global supports independent writes from any region with the Bidirectional Write feature, providing relational ACID transactions across regions. The bidirectional mode replaces the single-writer limitation with peer-to-peer replication and conflict resolution"
+      ],
+      "correct": 2,
+      "explanation": "This is a question about architectural maturity. The trap is the assumption that 'active-active' is a service feature you can pick. Cross-region transactional active-active is genuinely difficult; either you accept weaker consistency (last-writer-wins, eventual consistency) or you give up cross-region active-active for writes.\n\nA states the truth and offers three real patterns:\n\u2022 Aurora Global Database WITH Write Forwarding: secondary regions can issue write API calls; the secondary FORWARDS the write to the primary region; primary commits and replicates back. The primary is still the single writer. Latency for forwarded writes is intercontinental round-trip plus commit. Reads are local.\n\u2022 Tenant sharding by region: each tenant has a 'home' region for writes. Tenant A writes always go to eu-west-1; Tenant B writes go to eu-central-1. On regional failure, that tenant's home region is promoted. Each tenant's data has clear primary-secondary relationship; no cross-region writes for the same tenant in normal operation.\n\u2022 DynamoDB Global Tables with last-writer-wins: works if your data model tolerates LWW (most consumer apps do; account balances usually don't).\n\nB is wrong: last-writer-wins is NOT sufficient for account balances. If two writes arrive concurrently in different regions and both succeed, LWW silently drops one \u2014 for a balance update, that's lost money. DynamoDB GT works for many use cases but not strict transactional invariants.\n\nC: 'Bidirectional Write' is fabricated \u2014 Aurora Global has Write Forwarding (single writer, forwarded), not bidirectional active-active writes.\n\nD: MemoryDB Multi-Region exists with CRDT-style replication, but it's an in-memory store, not the right place for invoice/balance authoritative data; durability semantics differ.",
+      "pattern": "Cross-region transactional consistency reality: physics of the speed of light makes synchronous cross-region writes painfully slow. Patterns that actually work: tenant-sharded write region (most SaaS) + global reads + DR via tenant migration on failure; Aurora Global with Write Forwarding (single writer, multi-region reads, forwarded writes); ACCEPT eventual consistency where the data model tolerates it. For strict cross-region zero-loss zero-conflict transactional data, you usually trade off latency or operate in 'primary writer + DR failover' mode rather than true active-active.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora Global Database Write Forwarding",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-write-forwarding.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr012",
+      "scenario": "A team's RDS PostgreSQL Multi-AZ instance experienced a failover during a maintenance event. After failover, the team noticed in CloudWatch metrics that the ReplicaLag metric had spiked to 90+ seconds in the 10 minutes before failover. They are investigating whether they actually lost data and how to prevent recurrence.",
+      "question": "What does the elevated ReplicaLag signal in classic RDS Multi-AZ?",
+      "choices": [
+        "ReplicaLag of 90 seconds means the standby was 90 seconds behind on all writes; the failover lost approximately 90 seconds of transactions; configure the rds.synchronous_standby parameter to require synchronous commit to standby for true zero-data-loss",
+        "Classic RDS Multi-AZ uses synchronous block-level replication and the ReplicaLag metric does not apply \u2014 Multi-AZ standbys are not 'replicas' in the lag-measurement sense. The CloudWatch metric the team observed is likely from a separate read replica or from a misidentified metric. For classic Multi-AZ, in-region failover should not have data loss; investigate which metric was actually elevated and whether the team has separate read replicas configured",
+        "ReplicaLag spike in Multi-AZ indicates the standby was falling behind the primary due to high write rate; this is normal and expected during peak write periods; up to 5 minutes of data loss can be tolerated in classic Multi-AZ failovers",
+        "The 90-second ReplicaLag triggered automatic Multi-AZ failover preemptively to prevent further drift; this is an RDS-managed behavior to maintain durability bounds; the failover itself was the recovery action"
+      ],
+      "correct": 1,
+      "explanation": "The trap here is conflating concepts. Classic RDS Multi-AZ is SYNCHRONOUS block-level replication to the standby \u2014 there is no 'replication lag' concept in the same way as asynchronous replicas. Acknowledged writes are durable to both AZs before the client gets ACK.\n\nThe ReplicaLag CloudWatch metric specifically applies to ASYNCHRONOUS read replicas (logical replication for cross-region or read scaling), not to the synchronous standby. If the team saw ReplicaLag spike, it was likely from:\n\u2022 A separately-configured read replica (cross-region or in-region) that's asynchronous.\n\u2022 Metric misidentification \u2014 perhaps they meant DBLoad, ActiveTransactions, or another saturation indicator.\n\u2022 Multi-AZ DB Cluster (3-instance) which uses near-synchronous replication and has different lag characteristics.\n\nFor CLASSIC RDS Multi-AZ in-region failover, data loss should not occur for acknowledged writes. The team needs to investigate which metric was actually elevated and what other replicas exist.\n\nB is wrong on the claim that Multi-AZ allows 'up to 5 min of data loss.'\nC is wrong on the synchronous_standby parameter (that's a custom PostgreSQL parameter not exposed in standard RDS, and Multi-AZ already replicates synchronously).\nD is fabricated \u2014 RDS doesn't preemptively fail over based on lag in classic Multi-AZ.\n\nThe correct response is to disambiguate the metric, not to assume data loss happened.",
+      "pattern": "RDS replication semantics: classic Multi-AZ = synchronous block-level to standby (no lag concept; acknowledged writes durable to both AZs). Read replicas (in-region or cross-region) = asynchronous logical replication (ReplicaLag is a meaningful metric here). Multi-AZ DB Cluster (3-instance) = near-synchronous to 2 readable standbys (different model). Aurora = 6-way storage replication (different again). Diagnose by knowing which model you have. For zero-RPO, classic Multi-AZ is sufficient in-region; Aurora or Multi-AZ DB Cluster for tighter durability needs.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "RDS Multi-AZ",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr013",
+      "scenario": "A team operates an Aurora Global Database cluster: primary writer in us-east-1, secondary reader in us-west-2. The us-east-1 region experiences a control-plane disruption: customers can't make API calls to RDS, EC2, etc. Existing running resources continue to serve traffic. The team needs to fail over to us-west-2.",
+      "question": "What is the realistic expectation for executing managed unplanned failover during this scenario?",
+      "choices": [
+        "Managed unplanned failover runs entirely from the secondary region and is unaffected by primary-region API degradation; initiate from us-west-2 and the secondary promotes within ~1 minute regardless of primary's API state because the Aurora Global control plane is replicated to the secondary region and operates independently",
+        "Managed unplanned failover is executed by the AWS-managed control plane in the global region (not us-east-1 or us-west-2 specifically), so primary-region API degradation does not affect failover capability. The global control plane has independent availability separate from any single regional API and orchestrates the failover end-to-end",
+        "Aurora Global Database has automatic regional failover; once us-east-1's API degradation is detected by AWS Health, the cluster fails over automatically to us-west-2 without operator action. The Health-event-driven automation makes the failover hands-free for a wide range of regional impairment scenarios",
+        "Managed unplanned failover requires functioning RDS API endpoints in BOTH regions to orchestrate the promotion, replication-pointer updates, and global cluster restructuring. If us-east-1's RDS API is degraded, the failover API call may fail or hang; you may need to use the 'detach and promote' (forced detach) path on the secondary, which doesn't depend on primary-region API availability but has different consistency implications"
+      ],
+      "correct": 3,
+      "explanation": "This is a static-stability question dressed as an Aurora question. The scenario is a control-plane disruption \u2014 a real AWS operational pattern.\n\nAurora Global Database's MANAGED failover (and switchover) operations require RDS API functionality. They orchestrate cluster-level operations: changing replication pointers, updating cluster metadata, promoting the secondary. If the primary region's RDS API is degraded, the orchestration of managed failover may itself fail.\n\nA correctly identifies this AND points to the actual fallback: the FORCED DETACH path (detaching the secondary cluster from the global cluster, then independently promoting it). This path doesn't require primary-region API to function \u2014 but it's a different operation with different consistency semantics (detached cluster becomes its own thing; you've broken the global relationship; replication state is what it was at detach time).\n\nB is the seductive wrong answer: assumes failover is one-sided. It's not; the global cluster relationship requires both ends.\n\nC fabricates: there's no automatic regional failover in Aurora Global. AWS doesn't initiate failover on your behalf \u2014 that's an operator decision.\n\nD fabricates: there's no separate global control plane outside regions for Aurora.\n\nThis kind of scenario is why static stability matters: pre-warm capacity in the secondary, document the forced-detach procedure, practice it. Don't assume managed orchestration will work during a partial control-plane outage.",
+      "pattern": "Aurora Global Database failover modes: managed planned switchover (zero data loss, requires both regions' APIs), managed unplanned failover (requires both regions' APIs to be functional for orchestration), forced detach + promote (works even when primary region API is degraded, but breaks the global cluster relationship and has different consistency implications). Static stability principle: don't depend on control-plane operations during the failure scenarios you're trying to recover from. Document and practice the fallback paths.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora Global Database disaster recovery",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-disaster-recovery.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr014",
+      "scenario": "A team's serverless application uses Lambda + API Gateway + DynamoDB Global Tables. They want regional resilience: if us-east-1 fails, traffic should route to us-west-2 transparently. They've deployed identical Lambda functions to both regions and configured DynamoDB Global Tables. The remaining question is how to route public traffic.",
+      "question": "Which routing layer SUPPORTS regional failover for the API Gateway + Lambda architecture?",
+      "choices": [
+        "Two regional API Gateways (one per region) + a custom domain at Route 53 with failover routing policy + health checks against /health endpoints in each region. On primary region health-check failure, Route 53 returns the secondary region's API Gateway; clients re-resolve DNS (subject to client TTL caching) and reach the alternate region",
+        "AWS Global Accelerator with API Gateway as the endpoint type, configured with the Cross-Region Failover routing policy \u2014 Global Accelerator's anycast IPs and health checks provide automatic regional failover with sub-second client convergence",
+        "CloudFront distribution with two API Gateway origins (one per region) and origin failover groups \u2014 CloudFront fails over to secondary on primary errors and provides transparent regional resilience for HTTP API workloads",
+        "API Gateway Edge-optimized type with the multi-region flag enabled \u2014 edge-optimized API Gateways automatically route to the nearest healthy region, providing transparent regional failover without Route 53 configuration"
+      ],
+      "correct": 2,
+      "explanation": "Multiple of these mechanisms are real, but the cleanest fit depends on details:\n\nD (CloudFront origin groups) is the most precise answer for HTTP/API workloads. CloudFront with primary + secondary origin (each pointing to a regional API Gateway) and origin failover policies (configured to fail over on specific HTTP error codes from primary) provides transparent failover at the CDN layer. Clients hit CloudFront's edge; CloudFront handles the failover origin selection. This is genuinely transparent (no client DNS re-resolution) and works for HTTP APIs.\n\nA (Route 53 failover routing) is also real and valid. The trade-off: client DNS caching means failover isn't truly transparent \u2014 clients with stale DNS resolution will keep hitting the failed region until their TTL expires. Route 53 sets short TTLs (typically 60s), but some intermediate resolvers cache longer. CloudFront origin groups bypass this by handling failover server-side at the edge.\n\nB is fabricated: API Gateway Edge-optimized type uses CloudFront under the hood for distribution but does NOT have a 'multi-region flag.' Each Edge-optimized API Gateway is regional; the Edge in the name refers to CloudFront edge caching, not multi-region routing.\n\nC misuses Global Accelerator: GA can have endpoints in multiple regions and supports endpoint health checks for failover, but API Gateway is NOT a supported endpoint type for Global Accelerator. GA endpoint types are: ALB, NLB, EC2, Elastic IP. To use GA with API Gateway, you'd need to front API Gateway with an NLB/ALB (unusual pattern).\n\nThe scenario asks 'which routing layer supports regional failover.' D is the cleanest match for HTTP APIs; A is a valid alternative with the DNS-TTL caveat. The question likely wants D.",
+      "pattern": "Multi-region API routing options: CloudFront origin groups for HTTP APIs (transparent server-side failover, single client endpoint, integrates with WAF). Route 53 failover routing (client DNS caching is the caveat; works for any protocol). Global Accelerator (TCP/UDP/anycast IPs; for ALB/NLB endpoints, not API Gateway directly). Application-side regional client awareness (apps know about both regions and retry to alternate). For API Gateway specifically, CloudFront origin groups is the closest-fit pattern.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudFront origin failover",
+          "url": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/high_availability_origin_failover.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr015",
+      "scenario": "A team's architecture has a heavy dependency on STS for AssumeRole calls during runtime: Lambda functions assume cross-account roles, ECS tasks refresh credentials. During a hypothetical STS regional disruption, this dependency could become a critical path. The team is asked to evaluate the static-stability of their architecture.",
+      "question": "Which design changes reduce dependency on STS during regional disruption?",
+      "choices": [
+        "Use STS regional endpoints (sts.us-east-1.amazonaws.com etc.) rather than the global endpoint (sts.amazonaws.com); cache temporary credentials longer (up to role's max session duration, typically 1-12 hours) within consumers; consider multi-region client failover for STS calls where AssumeRole supports it; for the most critical paths, pre-establish credentials and refresh on a buffer well before expiration so a transient STS issue doesn't immediately impact running workloads",
+        "Migrate from STS-based cross-account access to IAM users with long-lived access keys stored in Secrets Manager; long-lived keys eliminate the runtime dependency on STS entirely. The IAM users authenticate directly with the AWS API without traversing STS, providing a self-contained credential path",
+        "Use AWS Identity Center session credentials exclusively \u2014 Identity Center caches temporary credentials at the IdP layer and bypasses STS for the cross-account assumption path. The cached credentials at Identity Center's session layer mean STS is only consulted at the initial sign-in, after which the cached values handle all assume-role calls",
+        "Configure all cross-account roles with AssumeRoleWithWebIdentity instead of AssumeRole; web-identity assume operations don't depend on STS service availability and use the IAM identity provider directly. The web-identity flow goes through a different credential issuance path that's resilient to STS regional issues"
+      ],
+      "correct": 0,
+      "explanation": "Static stability for STS-heavy architectures is a real production concern.\n\nA states the canonical mitigations:\n\u2022 Regional STS endpoints: sts.<region>.amazonaws.com calls the regional STS endpoint, which fails independently of other regions. The global endpoint (sts.amazonaws.com) historically routes to us-east-1 and is a known single-region dependency. AWS recommends regional endpoints for static stability.\n\u2022 Longer credential caching: roles can have session duration up to 12 hours; if your consumer caches credentials for longer windows, you ride out short STS issues.\n\u2022 Pre-establishing and buffer-refreshing: refresh credentials when 50% of session is consumed, not at expiration \u2014 gives buffer for transient STS issues.\n\u2022 Pre-fetched credentials in workload metadata (EC2 instance profile credentials are managed by IMDS and refreshed automatically; similar for ECS task role).\n\nB is anti-pattern: long-lived IAM access keys ARE the security nightmare AWS spent years moving customers off. 'Eliminates dependency on STS' technically true but at the cost of broad security exposure (key rotation, leak risk).\n\nC misuses AssumeRoleWithWebIdentity: it's STILL an STS call. The 'WithWebIdentity' suffix refers to the FEDERATION TOKEN type, not the STS service path.\n\nD: Identity Center uses STS under the hood for the actual credential issuance. It doesn't bypass STS.",
+      "pattern": "Static stability for STS dependencies: prefer regional STS endpoints over the global endpoint, cache credentials within session duration, refresh on buffer not expiration, monitor credential refresh failures separately. For workload identities, use service-managed credentials (EC2 instance profile, ECS task role, EKS Pod Identity, Lambda execution role) rather than calling AssumeRole at runtime when possible. The pattern: minimize the runtime control-plane dependencies and lean on data-plane resources that already have their credentials.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "STS regional endpoints",
+          "url": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_enable-regions.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr016",
+      "scenario": "An ECS service runs 30 tasks across 3 AZs (10 per AZ) behind an internal ALB. The team wants to ensure that loss of one AZ doesn't degrade serving capacity below acceptable levels. Their target is 'maintain at least 100% capacity even with one AZ down.' Current ASG configuration: minimum=20, desired=30, maximum=40.",
+      "question": "Which configuration satisfies '100% capacity even with one AZ down'?",
+      "choices": [
+        "Configure ALB cross-zone load balancing with the OverProvisionOnFailure flag \u2014 ALB automatically requests additional task launches via ECS API when AZ failure is detected, scaling capacity to compensate for the lost AZ",
+        "Increase desired to 45 (50% over-provisioned) so loss of one AZ leaves 30 healthy tasks (= original capacity); ensure ASG distributes tasks balanced across 3 AZs (10+10+10 \u2192 loss of one leaves 20+10 = 20+10 = 30); enable Capacity Rebalancing for Spot interruption protection if tasks run on Spot; set minimum=30 to ensure ASG won't scale below the per-AZ-loss safety floor",
+        "Set the minimum healthy percent in the ECS deployment configuration to 100% \u2014 this guarantees 100% capacity is maintained at all times including during AZ failures",
+        "Keep desired at 30 but configure ASG with the AZRebalance feature set to 'aggressive' \u2014 when an AZ becomes unhealthy, the aggressive rebalance launches replacement tasks in healthy AZs within 30 seconds, maintaining capacity"
+      ],
+      "correct": 1,
+      "explanation": "Math the constraint: 'maintain at least 100% capacity even with one AZ down.' If your normal serving capacity is X tasks, you need X tasks STILL RUNNING when one of three AZs is unavailable.\n\nIf desired = 30 and tasks are balanced 10+10+10, losing one AZ leaves 20 tasks = 67% of normal. To maintain 100%, you need to over-provision: at desired = 45 (15+15+15), losing one AZ leaves 30 tasks = original capacity. This is the 'over-provision by 1/N' rule for N AZs (33% over-provision for 3 AZs to survive 1 AZ loss; 50% over-provision for 2 AZs).\n\nA correctly does this math AND addresses the related concerns (balanced distribution, minimum floor, Capacity Rebalancing for Spot).\n\nB invokes 'AZRebalance set to aggressive' which is fabricated \u2014 AZRebalance is a real ASG feature but doesn't have a 'aggressive' setting and does NOT pre-launch replacements in 30s. It rebalances AFTER an AZ recovers, not during the failure.\n\nC is fabricated \u2014 there's no 'OverProvisionOnFailure flag' on ALB; ALB doesn't trigger ECS scaling.\n\nD is the seductive trap. ECS deployment minimum healthy percent applies during DEPLOYMENTS (controls how many tasks are taken down during rolling update), not during AZ failure. It doesn't pre-provision over capacity.\n\nThe principle: static stability says you have to PRE-PROVISION the capacity you need to survive failure modes. Dynamic 'we'll launch more when AZ fails' depends on control-plane operations that may themselves be impacted.",
+      "pattern": "AZ resilience math: to survive loss of 1 AZ in N AZ deployment, over-provision by 1/(N-1) \u2014 50% for 2 AZs, 33% for 3 AZs, 25% for 4 AZs. Pre-provision; don't rely on dynamic scale-out during failure (control plane may be impacted, scale-out has lag). Balanced AZ distribution is critical (lopsided allocation defeats the math). Set ASG minimum to the post-failure floor so scale-down doesn't undermine resilience. For Spot, add Capacity Rebalancing.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "ECS service distribution across AZs",
+          "url": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-placement.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr017",
+      "scenario": "A media company runs services in two regions (us-east-1 primary, us-west-2 secondary). They want operator-controlled failover with strong guarantees: a switch the SRE team flips to shift traffic between regions and assurance the secondary is actually ready before failover begins. Manual route-53-weight juggling has caused outages in past drills.",
+      "question": "Select the TWO Route 53 ARC capabilities for region failover with operator-controlled traffic shift.",
+      "choices": [
+        "Routing controls \u2014 explicit on/off toggles that the operator flips to shift traffic between regions (like a master switch with audit trail)",
+        "Weighted records with on-call manually adjusting weights via the AWS console \u2014 gradual shift across regions controlled by manual weight changes",
+        "Health checks with automatic failover \u2014 Route 53 Health Checks evaluate endpoint health and automatically shift DNS records on failure detection",
+        "Readiness checks \u2014 continuously verify the secondary region is ready to take traffic by checking resource configurations and capacities, alerting if drift would block failover",
+        "Latency-based routing with multi-region records \u2014 Route 53 routes to the lowest-latency region automatically, providing failover when primary becomes high-latency"
+      ],
+      "explanation": "(A) Routing controls give operator-controlled traffic shift with audit trail. (D) Readiness checks proactively verify the secondary is ready before failover is needed. Wrong: (C) Health checks with automatic failover is a different Route 53 feature, not ARC's controlled-shift model. (E) Latency-based routing isn't a controlled-failover feature. (B) Weighted records require manual weight changes without ARC's structured shift semantics.",
+      "pattern": "ARC = routing controls (operator switch) + readiness checks (verify secondary).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "S3 Multi-Region Access Points",
+          "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPoints.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "rdr018",
+      "scenario": "A team is migrating an on-prem application to AWS. The application has been running with daily full backups + hourly incremental backups for years. The team is being asked to translate the on-prem backup strategy to AWS-native equivalents.",
+      "question": "Select the TWO mappings that correctly preserve backup semantics in AWS-native services.",
+      "choices": [
+        "Daily full + hourly incremental \u2192 AWS Backup with continuous protection (for supported services like Aurora, RDS, DynamoDB, S3) provides effectively continuous recovery within the retention window \u2014 superior to traditional incremental backups because RPO is sub-minute rather than 1 hour",
+        "Backup integrity verification \u2192 enable AWS GuardDuty's Backup Integrity Protection feature for automatic backup-corruption detection and CloudWatch alarms on integrity failures",
+        "Long-term archival of daily fulls (e.g., 7-year retention) \u2192 AWS Backup with cold-storage tier transitions (warm storage for recent backups, cold storage for older) reduces storage cost significantly while preserving restore-on-demand capability",
+        "Cross-site replication for DR \u2192 Amazon Macie cross-region replication of backup vaults for additional regional protection beyond AWS Backup's built-in cross-region copy actions",
+        "Hourly incrementals \u2192 AWS DataSync running hourly with the IncrementalSync flag \u2014 DataSync handles incremental synchronization of file storage natively and is the AWS-recommended replacement for traditional incremental backup tooling"
+      ],
+      "correctMulti": [
+        0,
+        2
+      ],
+      "explanation": "Translating traditional backup concepts to AWS-native:\n\nA: continuous protection (real AWS Backup feature for Aurora, RDS, DynamoDB, S3) provides effectively-continuous restore points. RPO is sub-minute. This is genuinely superior to hourly incrementals because the granularity is finer. The mapping holds.\n\nB: cold storage tier transitions (real AWS Backup feature) reduce cost for long-retention backups. Daily fulls aged 30+ days move to cold storage automatically per the lifecycle rule. Restore from cold is slower but available. This is the cost-conscious archival pattern.\n\nC: misuses DataSync. DataSync is for FILE TRANSFER between storage systems (NFS, SMB, S3, EFS, FSx), not application-aware backup. Running DataSync hourly to sync files isn't equivalent to incremental backup of databases \u2014 application consistency, transaction-log capture, and point-in-time recovery aren't part of DataSync's model.\n\nD: 'GuardDuty Backup Integrity Protection' is fabricated. GuardDuty has S3 Protection, Malware Protection (which scans EBS), but no 'backup integrity protection.' Backup integrity checks are part of AWS Backup itself (Backup Restore Testing) and per-service durability.\n\nE: 'Macie cross-region replication of backup vaults' is fabricated. Macie is for PII discovery in S3, not backup replication. AWS Backup itself has cross-region copy actions; that's the right primitive.",
+      "pattern": "On-prem backup to AWS-native translation: traditional fulls + incrementals \u2192 continuous protection + lifecycle-managed retention; tape archive \u2192 cold storage tiers; restore drills \u2192 Backup Restore Testing (managed); cross-site replication \u2192 Backup cross-region/cross-account copy actions; integrity \u2192 Vault Lock + Backup Audit Manager + service-level durability. AWS Backup centralizes; per-service backup features remain (RDS automated backups, DynamoDB PITR) and AWS Backup orchestrates them.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Backup continuous protection",
+          "url": "https://docs.aws.amazon.com/aws-backup/latest/devguide/continuous-backups.html"
+        }
+      ]
+    },
+    {
+      "id": "rdr019",
+      "scenario": "A high-frequency trading platform processes ~50,000 orders/sec during market hours. Latency budget is 1ms p99 from order receipt to acknowledgment. The platform must NEVER lose an acknowledged order. Current architecture: order receipt service \u2192 Kinesis Data Stream (ordered) \u2192 matching engine \u2192 Aurora PostgreSQL Multi-AZ for trade record. RTO target is 30 seconds; RPO target is zero acknowledged orders lost.",
+      "question": "Which combination delivers RPO=0 for acknowledged orders given the latency budget?",
+      "choices": [
+        "Acknowledge to client only AFTER both: (1) the order is durably committed to a SQS FIFO queue (with deduplication for idempotent processing), and (2) confirmation that the matching engine has the order in its persistent state. The ack-after-durable pattern means if the system fails between client send and client ack, the client retries (idempotent processing in the queue dedupes) \u2014 so the 'acknowledged' invariant is preserved",
+        "Configure Lambda destinations on the order receipt service with on-failure SQS DLQ; failed messages are replayed automatically, providing RPO=0 for any order that enters the system",
+        "Kinesis Data Streams with the SynchronousReplication flag enabled \u2014 Kinesis writes to multiple shards synchronously, providing RPO=0 for ordered streams. Acknowledge to client only after Kinesis PutRecord returns, and the order is guaranteed durable",
+        "Aurora Multi-AZ already provides RPO=0 for acknowledged writes (synchronous replication to standby AZ); since the matching engine writes to Aurora before acknowledging, RPO=0 is achieved by the existing architecture \u2014 no additional patterns needed"
+      ],
+      "correct": 0,
+      "explanation": "Strict RPO=0 with sub-millisecond latency is genuinely hard. The principled answer is that 'RPO=0 acknowledged orders lost' is a contract about WHEN you acknowledge, not just about replication.\n\nA describes the 'ack-after-durable' pattern correctly:\n\u2022 The acknowledgment to client is the moment when the system promises durability.\n\u2022 Before sending ack, ensure the order is in durable state (FIFO queue with dedup, OR matching-engine persistent state, OR both).\n\u2022 If the client never receives ack, it retries \u2014 and since the queue has deduplication, retries don't create duplicate orders.\n\u2022 Idempotency is the safety net for 'acknowledged but not yet durable' edge cases.\n\nThis is application-layer architecture, not a single AWS feature. It's how exchange platforms actually achieve 'no lost order' guarantees.\n\nB is the seductive wrong answer: Aurora Multi-AZ does provide RPO=0 within-region for acknowledged writes \u2014 but that's only ONE leg of the 'never lose acknowledged order' guarantee. If the order receipt service crashes between receiving the order from the client and writing to the matching engine, the order is lost despite Aurora's durability \u2014 Aurora never saw it. The RPO=0 guarantee has to extend up to the client interaction, not just the database.\n\nC fabricates 'SynchronousReplication flag' for Kinesis. Kinesis IS multi-AZ durable per shard but doesn't have a special synchronous flag.\n\nD's pattern (Lambda destinations + DLQ) is real but it's about SYSTEM internal failures after the order entered, not about the client-acknowledgment contract. Doesn't address 'order lost between client and system' edge cases.",
+      "pattern": "Strict zero-RPO architecture: acknowledge after durable. Patterns: write to durable queue (SQS FIFO with dedup) BEFORE acking client; idempotent processing handles retries; the durable layer is the system of record until processed. Application-layer commitment, not a single AWS feature. For database-side, Aurora Multi-AZ + sync replication provides per-write durability, but the end-to-end client contract requires the ack-after-durable pattern. Test by injecting failures at every stage and verifying no acknowledged orders are lost.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Reliable distributed systems patterns",
+          "url": "https://aws.amazon.com/builders-library/"
+        }
+      ]
+    },
+    {
+      "id": "rdr020",
+      "scenario": "An organization with 60 production AWS workloads has a compliance mandate requiring documented incident response procedures, with measurable Mean Time To Recovery (MTTR) tracked and reported quarterly. Current state: each application team has different runbooks (some good, some absent), MTTR is calculated inconsistently, and audit reviewers cite 'lack of standardized incident response process.'",
+      "question": "Which AWS-native combination provides standardized, measurable incident response across the organization?",
+      "choices": [
+        "AWS Service Catalog with an 'Incident Response Toolkit' product that each team must instantiate; the toolkit includes Lambda functions, SNS topics, and CloudWatch alarms preconfigured for incident handling with standard MTTR reporting via CloudWatch metrics. Service Catalog enforces consistent toolkit deployment across teams via the catalog product abstraction",
+        "Centralized OpsCenter (Systems Manager OpsCenter) with cross-account aggregation; OpsCenter's OpsItem dashboard tracks incidents and produces MTTR reports; teams create OpsItems on incidents and OpsCenter calculates metrics automatically. The OpsItem model fits incident response naturally and the cross-account view gives organization-wide MTTR visibility",
+        "AWS CloudFormation StackSets to deploy a standard 'incident-response' stack to every account, including a Lambda function that handles all incident logic and a DynamoDB table tracking MTTR; teams adapt the stack to their needs but the framework is consistent. The StackSet ensures every account has the same baseline incident-handling primitives",
+        "AWS Systems Manager Incident Manager: response plans (centralized, reusable, parameterized) standardize the incident-response procedure; engagement plans (contacts, on-call, escalation, chat) provide consistent communication; SSM Automation runbooks (ops-as-code) make remediation reproducible; Incident Manager tracks MTTA, MTTR, MTTD per incident and produces aggregated metrics; integrates with CloudWatch alarms, AWS Health, EventBridge for trigger consistency; cross-account via Organizations integration"
+      ],
+      "correct": 3,
+      "explanation": "Working the requirements: 'standardized procedures,' 'measurable MTTR,' 'cross-organization,' 'auditor-acceptable.'\n\nA describes Incident Manager precisely: it's the AWS service whose primary purpose is incident response orchestration with measurable metrics. Response plans standardize what to do; engagement plans standardize who to involve; SSM Automation makes remediation reproducible; Incident Manager natively tracks MTTA (time to acknowledge), MTTR (time to resolve), MTTD (time to detect). Quarterly reports come from these metrics. Cross-account via Organizations.\n\nB (CloudFormation StackSets + Lambda framework) is a custom-build approach. Teams would still author their own incident logic; standardization is at the infrastructure level only. MTTR tracking via DynamoDB is a manual implementation. This is what teams used to do BEFORE Incident Manager existed.\n\nC (Service Catalog product) is similar \u2014 provides templates but doesn't natively orchestrate or measure. Teams would adapt the toolkit and again roll their own MTTR.\n\nD (OpsCenter) is a real service with operational items but it's positioned for OPERATIONAL EVENTS tracking (e.g., 'this CloudWatch alarm fired'), not full incident response orchestration. OpsCenter doesn't have the engagement plans, on-call escalation, chat integration that Incident Manager has. OpsItems can integrate with Incident Manager but are not the same service.\n\nThe trap: B, C, D are all real services that touch incident management tangentially. Incident Manager is the purpose-built service.",
+      "pattern": "Incident response stack: Incident Manager (response plans + engagement + automation + metrics) + SSM Automation (ops-as-code remediation) + CloudWatch alarms (trigger consistency) + chat integration (Slack, Teams, Chime via Chatbot) + AWS Health integration (AWS-side issue detection). Cross-account via Organizations. Quarterly MTTR/MTTA/MTTD reports from native metrics. Use OpsCenter for operational-item tracking; use Incident Manager for full incident orchestration.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Systems Manager Incident Manager",
+          "url": "https://docs.aws.amazon.com/incident-manager/latest/userguide/what-is-incident-manager.html"
+        }
+      ]
+    }
+  ]
+}

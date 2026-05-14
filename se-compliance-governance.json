@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Compliance & Governance",
+    "id": "compliance-governance",
+    "difficulty": "expert",
+    "description": "Config, Audit Manager, Security Hub, Control Tower, Organizations SCPs and policies, Macie, Artifact, regulated-industry patterns, and continuous compliance."
+  },
+  "questions": [
+    {
+      "id": "cmp001",
+      "scenario": "A regulated company runs 80 AWS accounts under AWS Organizations. They need (1) a continuously-evaluated set of controls that map to PCI DSS and HIPAA, (2) evidence collection automatically aggregated for auditors, and (3) the ability to add custom controls beyond the prebuilt frameworks.",
+      "question": "Which service is the right primary tool?",
+      "choices": [
+        "AWS Artifact \u2014 Artifact provides AWS's compliance reports (SOC, ISO, etc.) and supports continuous customer evidence collection.",
+        "AWS Audit Manager \u2014 provides prebuilt frameworks (PCI DSS, HIPAA, SOC 2, etc.), continuous evidence collection from Config, CloudTrail, Security Hub, and supports custom controls and frameworks.",
+        "AWS Config aggregator with conformance packs for PCI DSS and HIPAA \u2014 Config provides continuous evaluation and the aggregator centralizes results.",
+        "AWS Security Hub with the PCI DSS and HIPAA standards enabled \u2014 Security Hub aggregates findings org-wide and produces compliance score reports for auditors."
+      ],
+      "correct": 1,
+      "explanation": "Audit Manager is the AWS service designed for the audit-evidence collection use case: prebuilt frameworks for PCI/HIPAA/SOC2/etc., continuous automated evidence collection from Config/CloudTrail/Security Hub/manual sources, custom control authoring, and assessment reports. Option B (Security Hub) provides standards-based findings but is not an evidence-collection / audit-prep tool. Option C (Config conformance packs) provides continuous evaluation but doesn't compose into auditor-ready evidence packages with framework structure. Option A (Artifact) provides AWS's *own* compliance reports \u2014 not customer continuous compliance collection.",
+      "pattern": "Continuous compliance evidence + framework mapping + custom controls = AWS Audit Manager.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Audit Manager",
+          "url": "https://docs.aws.amazon.com/audit-manager/latest/userguide/what-is.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp002",
+      "scenario": "A security team needs to ensure that every account in the Organizations Production OU prevents the deletion of CloudTrail trails, the disabling of GuardDuty, and the modification of AWS Config recorders \u2014 even by users with AdministratorAccess in the account. The control must be effective immediately on any new account joining the OU.",
+      "question": "Which mechanism is correct?",
+      "choices": [
+        "Apply a permissions boundary on every IAM user and role in the OU's accounts denying those actions. Boundaries take precedence over the principal's identity policies, so even AdministratorAccess can't perform the denied actions when a boundary scopes it down. Apply via a CloudFormation StackSet that creates the boundary and attaches it to all roles in each account",
+        "Use AWS Config rules with auto-remediation to re-enable any disabled service or recreate any deleted CloudTrail trail. The remediation runs within seconds of the violation, restoring the protective state. Combined with a CloudWatch alarm on the violation, the security team is notified at the same time the auto-remediation is correcting it",
+        "Apply a Service Control Policy (SCP) at the Production OU that denies cloudtrail:DeleteTrail, cloudtrail:StopLogging, guardduty:DeleteDetector, guardduty:UpdateDetector (Enable=false), config:DeleteConfigurationRecorder, and config:StopConfigurationRecorder regardless of principal.",
+        "Use Resource Control Policies (RCPs) to deny those actions on the resources directly. RCPs are applied at the organization or OU level and constrain the resource-side policy regardless of which principal is making the call, including root and AdministratorAccess principals across the entire OU"
+      ],
+      "correct": 2,
+      "explanation": "SCPs at the OU level apply to *all* principals (including the root user and AdministratorAccess principals) in member accounts and take effect immediately on new accounts joining the OU. SCPs are the right primitive for org-wide guardrails on what cannot be done. Option A (permissions boundaries) requires per-principal application \u2014 operationally heavy and easy to miss. Option B (Config remediation) is detective + corrective, not preventive \u2014 the action still happens once before remediation. Option C (RCPs) are real but apply to specific resource types (currently S3, SQS, KMS keys, Secrets Manager secrets, STS, etc.); they don't cover CloudTrail/GuardDuty/Config service-level actions.",
+      "pattern": "Org-wide preventive guardrail across all principals = SCP at OU level.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Service Control Policies",
+          "url": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp003",
+      "scenario": "A team is establishing a multi-account AWS landing zone for a new business unit. Requirements: (1) account vending with consistent baselines, (2) preventive and detective controls applied automatically, (3) integration with AWS SSO/IAM Identity Center, (4) ongoing drift detection for organizational guardrails. The team prefers an opinionated AWS-managed solution over a custom build.",
+      "question": "Which service is the right starting point?",
+      "choices": [
+        "AWS Organizations alone with custom CloudFormation StackSets, manually-authored SCPs, and a Lambda-based account creation pipeline.",
+        "AWS Control Tower \u2014 managed landing zone with Account Factory, prebuilt mandatory and elective guardrails, IAM Identity Center integration, and drift detection.",
+        "AWS Service Catalog with a custom Account-Vending product backed by a Step Functions workflow.",
+        "Customizations for AWS Control Tower (CfCT) only \u2014 CfCT is the managed landing zone primary service."
+      ],
+      "correct": 1,
+      "explanation": "Control Tower is the AWS-managed landing zone \u2014 it ships Account Factory, baseline mandatory controls, optional elective/strongly-recommended controls, drift detection, and IAM Identity Center integration. Option B is the build-it-yourself path. Option C is one component pattern (you can build account vending atop Service Catalog) but does not deliver guardrails or drift detection out of the box. Option D confuses CfCT (an *extension* on top of Control Tower for additional customization) with Control Tower itself.",
+      "pattern": "Managed multi-account landing zone with controls + drift detection = AWS Control Tower.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Control Tower",
+          "url": "https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp004",
+      "scenario": "A company's data classification policy requires identifying and tracking S3 objects that contain PII (SSNs, driver's license numbers, credit card numbers). They have 14 PB across 1,200 buckets in the org. They want a managed scanning service that does discovery without having to build patterns themselves, and they want to be alerted when new PII appears in previously-clean buckets.",
+      "question": "Which service is the right fit?",
+      "choices": [
+        "Amazon Macie \u2014 managed S3 PII discovery with built-in managed data identifiers (SSN, driver's license, credit cards, etc.), ongoing automated discovery jobs, and findings to EventBridge for alerting.",
+        "Amazon Comprehend DetectPiiEntities run on every S3 object via a Lambda triggered by S3 PUT events, with results indexed in OpenSearch.",
+        "AWS Glue DataBrew with custom rules to scan datasets for PII patterns; schedule the rules nightly.",
+        "AWS Config with a custom rule that uses Lambda to scan S3 objects on each ConfigurationItem change."
+      ],
+      "correct": 0,
+      "explanation": "Macie is the AWS-managed S3 sensitive-data discovery service \u2014 comes with managed data identifiers for common PII types, supports automated scheduled discovery jobs, integrates with EventBridge for alerting on new findings. Option C builds the pattern manually, missing managed identifiers and discovery scheduling. Option A \u2014 DataBrew is for data prep, not at-rest sensitive-data discovery, and doesn't bring managed PII patterns. Option D \u2014 Config doesn't scan object contents; ConfigurationItem changes are at the resource-metadata level.",
+      "pattern": "Managed S3 PII discovery + alerting = Amazon Macie.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Macie",
+          "url": "https://docs.aws.amazon.com/macie/latest/user/what-is-macie.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp005",
+      "scenario": "A regulator demands that for one specific S3 bucket, no one \u2014 not even the AWS account root user, not even the bucket owner \u2014 can delete objects for the next 7 years. The team must prove this control to auditors.",
+      "question": "Which configuration enforces this?",
+      "choices": [
+        "Configure S3 Object Lock in Compliance mode with a 7-year retention period on the bucket; once Compliance mode is set with retention, no user (including root) can delete or overwrite the object until retention expires.",
+        "Configure S3 Object Lock in Governance mode with a 7-year retention period; deny the s3:BypassGovernanceRetention permission via SCP across the org.",
+        "Configure an S3 bucket policy denying s3:DeleteObject for everyone, including a NotPrincipal exception for an emergency role.",
+        "Configure AWS Backup with a vault lock in Compliance mode with a minimum retention of 7 years on the bucket."
+      ],
+      "correct": 0,
+      "explanation": "S3 Object Lock Compliance mode is the immutability primitive: once an object is written with Compliance retention, no user (including root) can delete or modify it before retention expires; even AWS Support cannot override it. This is the bar regulators want for legal-hold-like guarantees. Option B's Governance mode is similar but allows users with the BypassGovernanceRetention permission to delete \u2014 even with org-wide SCPs, this leaves a softer guarantee than Compliance mode. Option A \u2014 bucket policies can be modified by future bucket owners or root; not immutable. Option D \u2014 AWS Backup vault lock applies to backup vaults, not S3 buckets directly; backups are *copies*, not the original objects.",
+      "pattern": "Strict S3 immutability for compliance = S3 Object Lock Compliance mode.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "S3 Object Lock retention modes",
+          "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-overview.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp006",
+      "scenario": "A company centralizes security findings: GuardDuty, Inspector, IAM Access Analyzer, and a third-party CSPM tool's findings should land in one place per region. The findings must be deduplicated when multiple tools report on the same resource, and routed to ticketing.",
+      "question": "Select the TWO actions that together implement the centralized, deduplicated security findings architecture.",
+      "choices": [
+        "Use Amazon CloudWatch Events with custom rules per finding type, fanning out to Lambda which deduplicates and creates tickets \u2014 each finding source publishes events to the default event bus with the Lambda consolidating duplicates",
+        "Enable AWS Security Hub as the org's delegated administrator and integrate GuardDuty, Inspector, and Access Analyzer as Security Hub product integrations; Security Hub uses ASFF for normalized findings and built-in dedup",
+        "Ingest the third-party CSPM tool's findings via the Security Hub BatchImportFindings API and use Security Hub's automation rules + EventBridge to route normalized findings to the team's ticketing system",
+        "Send all tool findings to a custom S3 bucket via EventBridge rules and run a scheduled Athena query to deduplicate by resource ARN; build a Lambda that creates Jira tickets from the dedup query results",
+        "Use Config aggregator as the central findings store; Config already integrates with GuardDuty, Inspector, and Access Analyzer through the common compliance-evaluation framework with built-in dedup of resource-ARN-equivalent findings"
+      ],
+      "explanation": "(B) Security Hub as delegated admin with native product integrations is the AWS-native security-findings aggregator \u2014 GuardDuty/Inspector/Access Analyzer integrate as products, and ASFF (AWS Security Finding Format) provides consistent shape with built-in dedup. (C) BatchImportFindings is the documented API to push third-party findings into Security Hub, and Security Hub's automation rules + EventBridge handle ticketing routing. Wrong: (E) Config aggregator collects compliance/configuration data, not security findings. (D) EventBridge is the transport, not the aggregator \u2014 building per-tool rules misses Security Hub's normalization. (A) The S3 + Athena approach is build-it-yourself and duplicates Security Hub's managed capability.",
+      "pattern": "Org-wide normalized security finding aggregation = Security Hub (delegated admin) + BatchImportFindings for third-party.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Security Hub",
+          "url": "https://docs.aws.amazon.com/securityhub/latest/userguide/what-is-securityhub.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "cmp007",
+      "scenario": "A company must continuously evaluate that all EC2 instances org-wide are launched only from approved AMIs and have a specific set of CloudWatch agent tags. They want a single dashboard showing compliance status across all 60 accounts and the ability to remediate non-compliant resources automatically.",
+      "question": "Select the TWO components that together deliver continuous compliance evaluation org-wide with auto-remediation.",
+      "choices": [
+        "Auto-remediation actions on each Config rule via SSM Automation runbooks (e.g., AWS-AttachIAMRoleToInstance, AWS-StopEC2Instance for non-allowed AMIs, AWS-AttachIAMTagsToResource for missing tags)",
+        "AWS Systems Manager State Manager associations that scan EC2 instances and report compliance to Systems Manager Compliance; remediation via Maintenance Windows scheduled to run a State Manager fix document",
+        "AWS Trusted Advisor with the Security category checks enabled, aggregated via the Trusted Advisor Console at the management account level for org-wide AMI and tag compliance reporting",
+        "AWS Config Conformance Pack containing the approved-AMIs and required-tags rules, deployed via Organizations to all accounts; a Config aggregator in a delegated admin account provides the cross-account dashboard",
+        "Amazon Inspector v2 with custom assessment templates evaluating AMI allowlist and tag compliance \u2014 Inspector's continuous scanning extends to instance configuration checks beyond CVE scanning, with template-based custom rule expressions"
+      ],
+      "explanation": "(D) Config Conformance Pack deployed via Organizations + Config aggregator is the AWS-native pattern for continuous org-wide compliance with cross-account visibility. (A) SSM Automation runbooks attached to Config rules provide the auto-remediation primitive. Wrong: (B) State Manager handles configuration drift on EC2 but doesn't provide cross-resource compliance evaluation with the aggregator dashboard. (E) Inspector v2 is for vulnerability assessment, not AMI allowlist or tag rule evaluation. (C) Trusted Advisor doesn't have AMI-allowlist or custom tag rules at this granularity.",
+      "pattern": "Continuous org-wide compliance + remediation = Config conformance packs + aggregator + SSM Automation.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Config Conformance Packs",
+          "url": "https://docs.aws.amazon.com/config/latest/developerguide/conformance-packs.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "cmp008",
+      "scenario": "A company must enforce that production AWS accounts can only deploy resources to specific regions (us-east-1 and us-west-2). The control must apply to all principals including local admin roles, prevent regional compliance violations, and not require any per-account configuration.",
+      "question": "Which approach delivers this?",
+      "choices": [
+        "Per-region IAM roles with deny statements on AWS API calls in non-allowed regions. Each role is created via a CloudFormation StackSet in every account; the role's deny statements scope by aws:RequestedRegion, denying any call where the region is not us-east-1 or us-west-2. Users assume the regional role for their work",
+        "AWS Config rule that flags resources created in disallowed regions, with auto-remediation that deletes them. The Config rule evaluates each ConfigurationItem against the allowed-regions list and triggers an SSM Automation runbook to delete the resource when a non-EU region is detected, ensuring the resource exists only briefly",
+        "A Service Catalog product per allowed region, restricting users to launch resources only via Service Catalog. Service Catalog's launch constraints enforce the region scope by binding each product to a specific allowed region; users cannot launch outside the catalog because their IAM permissions allow Service Catalog actions only",
+        "An SCP at the Production OU using the aws:RequestedRegion condition key to deny all actions outside us-east-1 and us-west-2 (with carve-outs for global services such as IAM, CloudFront, Route 53, etc.)."
+      ],
+      "correct": 3,
+      "explanation": "SCPs with the aws:RequestedRegion global condition key are the correct preventive control \u2014 they block API calls to disallowed regions for all principals at the OU level, with no per-account work. The carve-outs for global services (IAM, CloudFront, Route 53, support) are necessary because those services are accessed via us-east-1 endpoints regardless of where you operate. Option C (Service Catalog) only constrains those who go through it. Option A (per-region IAM denials) requires authoring deny statements on every role in every account \u2014 operationally infeasible. Option B (Config + remediation) is detective + corrective \u2014 resources still get created.",
+      "pattern": "Region restriction across all principals = SCP with aws:RequestedRegion + global service carve-outs.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Region restriction with SCPs",
+          "url": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_examples_general.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp009",
+      "scenario": "A team wants to ensure that any S3 bucket created across the organization rejects public access, regardless of the developer's bucket policy or ACL settings. The control must apply on creation, not after-the-fact remediation, to all accounts and any new accounts.",
+      "question": "Which approach is correct?",
+      "choices": [
+        "Apply an SCP that denies s3:CreateBucket unless the request includes BlockPublicAcls=true. The SCP enforces at the API call layer that the bucket must be created with BlockPublicAcls=true initially, ensuring no bucket can be created in a publicly-accessible state. Existing buckets are remediated separately",
+        "Use AWS Config rule s3-bucket-public-read-prohibited with auto-remediation that deletes any public-read buckets. The rule continuously evaluates bucket configurations and the remediation removes any bucket marked public-read within seconds of the violation, providing rapid corrective enforcement org-wide",
+        "Use a Resource Control Policy (RCP) on S3 buckets to deny public access org-wide. RCPs apply at the OU or org root level to all S3 resources, denying any bucket-policy or ACL change that would grant public access. The RCP sits in front of the bucket-level enforcement and is immune to per-account overrides",
+        "Enable S3 Block Public Access at the account level for every account in the organization (programmatically via StackSets), and use an SCP to deny s3:PutAccountPublicAccessBlock from disabling it."
+      ],
+      "correct": 3,
+      "explanation": "S3 Block Public Access at the account level is the canonical preventive control \u2014 it overrides any bucket policy or ACL granting public access for all current and future buckets in that account. Deploying it via StackSets to every account, combined with an SCP preventing anyone from turning it off, makes the guarantee org-wide and durable. Option C's CreateBucket condition is brittle \u2014 public access can later be granted via PutBucketPolicy or PutBucketAcl, not just at creation. Option B is detective+corrective with a window of public exposure. Option D \u2014 RCPs do exist for S3 and can constrain actions on S3 resources, but the most robust pattern remains Block Public Access at account level (defended by SCP).",
+      "pattern": "Org-wide preventive S3 public-access lockdown = account-level Block Public Access + SCP defense.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Blocking public access to your S3 storage",
+          "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp010",
+      "scenario": "An organization needs to provide auditors with a downloadable copy of AWS's SOC 2 Type II report and the AWS BAA (Business Associate Addendum) for HIPAA workloads. The auditor request comes once a year.",
+      "question": "Which AWS service provides these?",
+      "choices": [
+        "AWS Trust & Safety Console \u2014 central compliance and trust documents repository providing the SOC 2 report, BAA, and customer agreements alongside operational trust signals like service status and incident history. Designed for both internal compliance teams and external auditors",
+        "AWS Audit Manager \u2014 provides AWS's own SOC 2 report and BAA on demand through the prebuilt SOC 2 framework. Audit Manager's frameworks include both customer evidence collection and downloadable AWS audit reports as part of the bundled framework deliverables",
+        "AWS Artifact \u2014 provides on-demand access to AWS audit reports (SOC 1/2/3, ISO, PCI), agreements (BAA, CCPA), and other compliance documents AWS produces about AWS infrastructure.",
+        "AWS Compliance Center \u2014 the AWS-managed hub for downloading both AWS audit reports and customer-side evidence collection results. The Compliance Center centralizes SOC reports, ISO certifications, the BAA, and the customer's own framework assessment outputs in a single console"
+      ],
+      "correct": 2,
+      "explanation": "Artifact is the AWS service that provides AWS's *own* compliance reports (SOC 1/2/3, ISO 27001, PCI DSS Attestation, etc.) and customer agreements (BAA, GDPR DPA). Option C confuses Audit Manager (about *your* compliance evidence) with Artifact (about AWS's compliance reports for AWS infrastructure). Options C and D are not real AWS service names.",
+      "pattern": "AWS's own compliance reports + agreements (BAA, etc.) = AWS Artifact.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Artifact",
+          "url": "https://docs.aws.amazon.com/artifact/latest/ug/what-is-aws-artifact.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp011",
+      "scenario": "A company has 200 EC2 instances and must demonstrate continuous patch compliance to auditors: which patches are missing per instance, when patches were last applied, what the current compliance percentage is, and proof that patching is occurring on a schedule.",
+      "question": "Which AWS Systems Manager capability stack delivers this?",
+      "choices": [
+        "Systems Manager Run Command with ad-hoc patch commands; State Manager associations to track which commands ran on which instance.",
+        "Systems Manager Session Manager logs reviewed weekly to see when administrators last logged in to install patches.",
+        "Systems Manager Distributor to push patch packages on a schedule; Inventory collects results.",
+        "Systems Manager Patch Manager with patch baselines and Maintenance Windows for scheduled patching, plus Patch Manager compliance reports surfaced via Systems Manager Inventory and Compliance."
+      ],
+      "correct": 3,
+      "explanation": "Patch Manager is the AWS-native patching feature: define patch baselines (allowed/blocked patches per OS), schedule patching via Maintenance Windows, view compliance per-instance via Patch Manager and Compliance, and surface in cross-account dashboards via SSM Explorer. The auditable patching stack. Option A is brittle \u2014 Run Command doesn't have patch-baseline semantics. Option B is wrong (sessions \u2260 patching). Option C \u2014 Distributor is for arbitrary package distribution, not OS patching with compliance evaluation.",
+      "pattern": "Auditable EC2 patching = Patch Manager + baselines + Maintenance Windows + Compliance reports.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Systems Manager Patch Manager",
+          "url": "https://docs.aws.amazon.com/systems-manager/latest/userguide/systems-manager-patch.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp012",
+      "scenario": "A company is rolling out an AWS account-vending pipeline with strict tagging, baseline IAM, baseline networking, and integrated guardrails. They want to extend AWS Control Tower with custom controls (e.g., reject account creation unless a specific custom CloudFormation template has been deployed in the account).",
+      "question": "Which extension service or feature is appropriate?",
+      "choices": [
+        "AWS Service Catalog with a custom Account Factory product \u2014 replaces Control Tower's account vending entirely with a Service Catalog product.",
+        "Customizations for AWS Control Tower (CfCT) \u2014 pipeline-based extension that deploys custom CloudFormation templates and SCPs on Account Factory events.",
+        "AWS Config Conformance Packs deployed via Organizations \u2014 covers continuous compliance but does not extend account vending.",
+        "Amazon EventBridge rules on Control Tower lifecycle events triggering a Step Functions workflow to apply custom controls \u2014 but this is a build-it-yourself replacement of CfCT."
+      ],
+      "correct": 1,
+      "explanation": "CfCT (Customizations for AWS Control Tower) is the AWS-published solution that listens to Control Tower lifecycle events (CreateManagedAccount, etc.) and applies a CodePipeline-based deployment of custom CloudFormation and SCPs to new/existing accounts \u2014 exactly the requirement. Option A replaces Control Tower's account vending which loses the managed landing-zone behavior. Option D describes the build-it-yourself version of CfCT \u2014 CfCT exists, so use it. Option C is unrelated to account vending extensions.",
+      "pattern": "Control Tower custom extensions on account vending = CfCT.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Customizations for AWS Control Tower",
+          "url": "https://docs.aws.amazon.com/controltower/latest/userguide/cfct.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp013",
+      "scenario": "A team must demonstrate that an AWS API call originating from a specific IAM principal performed a destructive action against a production database 9 months ago. They need not just the call summary but also the source IP, user agent, request parameters, and any response error details \u2014 for legal discovery.",
+      "question": "Select the TWO components that together preserve the IAM action audit evidence at 9-month retention.",
+      "choices": [
+        "Use Athena to query the S3-stored CloudTrail events filtering on principal, eventName, eventTime, and resource ARN; CloudTrail records source IP, user agent, request parameters, and response elements",
+        "Use CloudTrail Lake to query the Event History API directly \u2014 Event History retains all API events for 90 days at no charge, and CloudTrail Lake extends retention via the Lake's queryable storage",
+        "Use VPC Flow Logs filtered by the database's ENI to identify the source IP of the destructive call, then correlate with IAM CloudTrail events to attribute the IP back to the principal",
+        "Use AWS Config Configuration Item history for the database resource \u2014 Config Items include the IAM principal that changed the resource and the request parameters with retention via lifecycle",
+        "An organization-level CloudTrail trail with management events enabled, delivered to a centralized S3 bucket in a logging account with 9+ months of retention configured via lifecycle policy"
+      ],
+      "explanation": "(E) An organizational CloudTrail trail with management events delivered to S3 with long-term retention is the canonical mechanism for IAM-action audit evidence. (A) Athena over the S3-stored trail provides the querying capability with the necessary fields (principal, source IP, user agent, request parameters). Wrong: (D) Config Items don't include API request parameters or full audit record. (C) Flow Logs are network-layer; they don't provide IAM principal or request parameters. (B) CloudTrail Event History retains 90 days only \u2014 insufficient for 9-month retention; CloudTrail Lake is a separate billable service that requires explicit configuration.",
+      "pattern": "Long-retention IAM audit evidence = CloudTrail trail + S3 + Athena.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudTrail event retention",
+          "url": "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-receive-logs-from-multiple-accounts.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        4
+      ]
+    },
+    {
+      "id": "cmp014",
+      "scenario": "An organization uses a federated workforce: employees authenticate via Okta and assume IAM roles into AWS accounts. Audit requires matching every AWS API call back to the actual employee \u2014 not just the assumed role's session.",
+      "question": "Which control delivers this attribution?",
+      "choices": [
+        "Configure SAML federation with role chaining where the SAML assertion's RoleSessionName is set to the employee's identity attribute (e.g., email or employee ID); CloudTrail records the RoleSessionName in the userIdentity.principalId of every event for that session.",
+        "Enable AWS CloudTrail Insights \u2014 Insights infers the federated user from anomalous patterns and tags events with the inferred identity. The ML-based identity resolution correlates session activity to user behavior, providing per-call attribution even when the role session name doesn't carry the user identity",
+        "Enable IAM Access Analyzer \u2014 Access Analyzer attributes every API call to the federated user using the underlying SAML claim. Access Analyzer's identity-resolver feature inspects the SAML assertion in the assume-role call and tags subsequent CloudTrail events with the original user's identity",
+        "Configure CloudTrail data events for IAM operations \u2014 CloudTrail data events log the upstream IdP user identifier on every event automatically when the call originated from a SAML federation flow. The data event enrichment includes the original SAML user attribute alongside the assumed-role information"
+      ],
+      "correct": 0,
+      "explanation": "Setting RoleSessionName to the employee identity (a SAML attribute mapping in the IdP) is the standard pattern: CloudTrail's userIdentity.principalId field then includes the role session name (e.g., 'AROA...:alice@company.com'), giving direct attribution. Option D confuses 'data events' (S3 object/Lambda invoke level) with regular management event logging, and CloudTrail does NOT 'log Okta identity' automatically. Option C \u2014 Access Analyzer is for resource-policy access analysis, not call attribution. Option B \u2014 CloudTrail Insights detects anomalous activity volume, not identity inference.",
+      "pattern": "Federated user attribution in CloudTrail = SAML RoleSessionName mapped to employee identity.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Logging IAM events with CloudTrail",
+          "url": "https://docs.aws.amazon.com/IAM/latest/UserGuide/cloudtrail-integration.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp015",
+      "scenario": "A regulator requires that for KMS keys protecting financial data, key usage is auditable, key administrators and key users are separated (principle of least privilege), and any key deletion has a mandatory waiting period that cannot be bypassed.",
+      "question": "Select the TWO KMS controls that together implement this.",
+      "choices": [
+        "Configure CloudTrail to require MFA for any kms:ScheduleKeyDeletion call via aws:MultiFactorAuthPresent.",
+        "Schedule key deletion with a waiting period of 7 to 30 days (the KMS minimum is 7 days, maximum is 30); the waiting period is enforced by KMS and cannot be skipped.",
+        "Use AWS CloudHSM with a custom key store; CloudHSM has built-in immutable deletion windows separate from KMS.",
+        "Use a customer managed CMK with a key policy that grants kms:ScheduleKeyDeletion and kms:CancelKeyDeletion only to a Key Administrators role, and grants kms:Encrypt/Decrypt/GenerateDataKey only to a Key Users role; CloudTrail logs all KMS API events including Encrypt/Decrypt for each key.",
+        "Use AWS-managed KMS keys to ensure AWS handles all key administration including deletion controls."
+      ],
+      "correctMulti": [
+        1,
+        3
+      ],
+      "explanation": "(D) Customer managed CMK with key policy separating administrators (deletion control) and users (cryptographic operations) gives the principle-of-least-privilege separation \u2014 the standard regulated pattern. CloudTrail logs every KMS call. (B) ScheduleKeyDeletion has an enforced minimum 7-day window (up to 30 days). Wrong: (E) AWS-managed keys do not give you key policy customization or admin/user separation. (A) CloudHSM has different key lifecycle but is not strictly required and adds operational overhead. (C) MFA condition is a useful additional defense but is not the *primary* mechanism for the deletion-waiting-period control \u2014 that is built into KMS itself.",
+      "pattern": "Regulated KMS control = customer-managed CMK with admin/user separation + 7-30 day deletion window.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS KMS key deletion",
+          "url": "https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp016",
+      "scenario": "A multi-region company must enforce that any new VPC across the org is created with VPC Flow Logs enabled writing to a centralized logging account's S3 bucket. They want preventive enforcement (block creation if flow logs aren't being delivered) plus continuous detective verification.",
+      "question": "Select the TWO controls that together enforce VPC Flow Logs creation org-wide.",
+      "choices": [
+        "Custom Lambda triggered by EventBridge on CreateVpc events that creates a flow log automatically; rely on this for both prevention and verification of every VPC having flow logs",
+        "AWS Config managed rule vpc-flow-logs-enabled deployed via a Conformance Pack across the org for detective verification of every existing and newly-created VPC",
+        "AWS Network Firewall rules that block traffic for VPCs without flow logs, forcing VPC owners to enable flow logs to maintain connectivity through the firewall",
+        "An SCP that denies ec2:CreateVpc unless the request includes a flow log configuration parameter \u2014 the CreateVpc API accepts a FlowLogConfiguration parameter that lets VPC and flow logs be created atomically",
+        "A custom AWS CloudFormation Hook (registered org-wide) that fails CloudFormation stack creation if a VPC resource lacks an associated AWS::EC2::FlowLog resource, providing preventive enforcement on IaC-driven VPC creation"
+      ],
+      "explanation": "(B) Config rule vpc-flow-logs-enabled provides continuous detective verification org-wide. (E) CloudFormation Hooks provide preventive enforcement on IaC-driven VPC creation by failing the stack when flow logs aren't included. Wrong: (D) ec2:CreateVpc does NOT take flow log configuration; flow logs are a separate ec2:CreateFlowLogs call. (A) The Lambda approach is detective+corrective (VPC exists momentarily without flow logs), not preventive. (C) Network Firewall confuses data plane filtering with control plane creation enforcement.",
+      "pattern": "VPC Flow Logs enforcement = Config rule (detective) + CFN Hook (preventive).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Config managed rule: vpc-flow-logs-enabled",
+          "url": "https://docs.aws.amazon.com/config/latest/developerguide/vpc-flow-logs-enabled.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "cmp017",
+      "scenario": "An organization wants a Config-based control that not only detects non-compliance but automatically opens a Jira ticket when a critical resource (e.g., a public S3 bucket) is detected. Tickets must include resource ID, AWS account, region, and the rule that fired.",
+      "question": "Which integration approach is correct?",
+      "choices": [
+        "Config publishes ConfigurationItem changes to EventBridge; an EventBridge rule filtered to compliance-state-change events with ComplianceType=NON_COMPLIANT triggers a Lambda or AWS API destination that calls the Jira API with the relevant fields.",
+        "AWS Security Hub automation rules forward all NON_COMPLIANT findings directly to Jira via a built-in Jira integration. Security Hub's automation rules expose Jira as a target alongside SNS, EventBridge, and Slack, populating issue fields from finding content automatically",
+        "Config aggregator includes a built-in Jira connector that opens tickets on rule violations. The aggregator's settings page exposes a Jira connector configuration where the project, issue type, and field mappings are set, after which the aggregator posts to Jira on every NON_COMPLIANT finding",
+        "Config rules with Auto-Remediation directly call the Jira API as the remediation action. The remediation runbook for the Config rule is configured as 'Jira-CreateIssue' which posts a ticket to the configured Jira project with resource and rule context as fields"
+      ],
+      "correct": 0,
+      "explanation": "Config compliance-state-change events flow to EventBridge; EventBridge rules + targets (Lambda, or HTTPS via API destination) integrate with Jira's REST API. Canonical AWS pattern for finding-to-ticket. Option D \u2014 Config auto-remediation calls SSM Automation runbooks, not arbitrary HTTP APIs. Option B overstates Security Hub: Security Hub has automation rules that *modify findings*; sending to Jira requires EventBridge + a Lambda/API destination. Option C \u2014 there is no built-in Jira connector in Config aggregator.",
+      "pattern": "Config non-compliance \u2192 ticket = EventBridge rule + Lambda/API destination.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Notifications and EventBridge with AWS Config",
+          "url": "https://docs.aws.amazon.com/config/latest/developerguide/notification-options.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp018",
+      "scenario": "A company wants to ensure that for any resource sharing across accounts (e.g., RAM-shared subnets, VPC endpoints, KMS key grants), the principal granting access can only do so to accounts within the same AWS Organization. Sharing to external AWS accounts must be blocked at the policy level.",
+      "question": "Which control fits?",
+      "choices": [
+        "A bucket policy on every S3 bucket and a key policy on every KMS key denying grants to external principals. Each resource policy includes a Deny statement on share/grant operations conditioned on the requesting principal's organization ID, deployed via CloudFormation StackSets to all relevant resources org-wide",
+        "Use Resource Control Policies (RCPs) at the org root denying share/grant operations on supported resource types when the resource:Account is outside the org, using aws:ResourceOrgID and aws:PrincipalOrgID condition keys.",
+        "AWS Organizations service-linked role that automatically blocks all cross-org sharing. The service-linked role evaluates every ram:CreateResourceShare and S3 Access Point creation for cross-org targets and rejects the operation, providing automatic enforcement without requiring per-resource or per-OU policy configuration",
+        "An SCP at the org root that denies ram:CreateResourceShare unless the principals condition matches an internal account ID list. The SCP scopes the ram:CreateResourceShare action with a condition on the principal-account list, enforcing that only internal AWS account IDs appear as share targets"
+      ],
+      "correct": 1,
+      "explanation": "RCPs (Resource Control Policies) are the org-wide preventive control on resource policies \u2014 they apply to actions taken on resources, including resource policy modifications. The aws:PrincipalOrgID and aws:ResourceOrgID condition keys let RCPs deny grants/shares when the other side is outside the org, regardless of who is making the call. SCPs (B) constrain principals; they don't constrain resource policies as directly as RCPs do. Option A is the do-it-yourself, per-resource approach which is operationally infeasible across an org. Option C is fictional \u2014 no such automatic blocking service-linked role exists.",
+      "pattern": "Org-wide block on cross-org resource sharing = RCPs with aws:PrincipalOrgID/ResourceOrgID.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Resource Control Policies",
+          "url": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_rcps.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp019",
+      "scenario": "A regulated company runs many workloads in EKS. Compliance requires demonstrating that container images deployed are scanned for vulnerabilities and meet a CVSS threshold, and that any high-severity finding generates an audit event with the image digest.",
+      "question": "Which combination is appropriate?",
+      "choices": [
+        "Amazon GuardDuty Malware Protection \u2014 scans EKS container images for malware and surfaces findings to Security Hub including the image digest, severity tier, and the malware family detected. The GuardDuty image-scanning extension covers ECR-hosted images that are referenced by EKS workloads",
+        "Amazon Macie scanning ECR for sensitive data and reporting findings. Macie's container-image discovery extends to ECR repositories and scans image layers for embedded secrets, PII, and credentials. The findings include the image digest and severity for audit-ready reporting",
+        "AWS WAF rules on the ECR endpoint blocking pulls of vulnerable images by digest. The WAF web ACL fronting ECR matches the image-pull request URL against a digest blocklist populated from a vulnerability scanner, denying pulls of images flagged as vulnerable in the WAF rule database",
+        "Amazon Inspector v2 enabled for ECR continuous scanning \u2014 scans images on push and continuously rescans against new CVEs; findings are sent to Security Hub and EventBridge with image digest, severity, and CVE details for audit."
+      ],
+      "correct": 3,
+      "explanation": "Inspector v2 with ECR continuous scanning is the AWS-native vulnerability scanning for container images: on-push and continuous rescanning against the CVE feed, findings published to Security Hub and EventBridge including image digest and severity. Option A confuses GuardDuty Malware Protection (currently EBS volume / EC2 / ECS / EKS runtime malware scanning) with image vulnerability scanning \u2014 different feature, different purpose. Option C \u2014 WAF doesn't proxy ECR pulls. Option B \u2014 Macie scans S3 for sensitive data, not ECR images.",
+      "pattern": "Container image vulnerability scanning + audit = Inspector v2 ECR scanning.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Inspector ECR scanning",
+          "url": "https://docs.aws.amazon.com/inspector/latest/user/scanning-ecr.html"
+        }
+      ]
+    },
+    {
+      "id": "cmp020",
+      "scenario": "A multinational company must satisfy a data-residency mandate: customer data for EU customers must reside only in EU regions (eu-west-1 and eu-central-1) \u2014 no data in US or APAC regions, even for backups, replication, or accidental copies. The control must apply to all current and future accounts in the EU OU.",
+      "question": "Select the TWO controls that together enforce data residency for the EU OU.",
+      "choices": [
+        "An SCP denying cross-region copy/replication actions (s3:PutBucketReplication, ec2:CopySnapshot, rds:CopyDBSnapshot, etc.) when DestinationRegion is outside eu-west-1/eu-central-1",
+        "A single SCP denying all actions outside EU regions; rely on this single SCP for full data residency since all data-creating actions originate from API calls",
+        "Encrypt all data with KMS keys in EU regions and rely on KMS region-affinity to enforce data residency at the cryptographic layer because data encrypted with EU keys cannot be meaningfully decrypted outside the EU",
+        "AWS Config rules detecting non-EU resources with auto-remediation deleting them when the configuration evaluation finds resources outside the EU allowlist",
+        "An SCP at the EU OU using aws:RequestedRegion to deny all actions outside eu-west-1/eu-central-1 (with carve-outs for global services such as IAM, CloudFront, Route 53, etc.)"
+      ],
+      "explanation": "Data residency requires both region-restriction at API call time AND prevention of cross-region copy/replication paths (because S3 replication, snapshot copies, and AMI copies can move data even when the originating call is in-region). Wrong: (D) is corrective, not preventive \u2014 data has already flowed by the time deletion runs. (C) misunderstands KMS \u2014 keys are regional but data can still be copied to other regions and re-encrypted there. (B) is incomplete \u2014 RequestedRegion-based SCPs only block calls TO non-EU regions; they don't block in-region calls that DESIGNATE a non-EU destination.",
+      "pattern": "Data residency = SCP RequestedRegion + SCP cross-region destination denials.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS data residency",
+          "url": "https://docs.aws.amazon.com/whitepapers/latest/aws-fault-isolation-boundaries/regions.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        4
+      ]
+    }
+  ]
+}

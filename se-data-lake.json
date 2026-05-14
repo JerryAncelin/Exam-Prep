@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Data Lake & Analytics Stack",
+    "id": "data-lake",
+    "difficulty": "expert",
+    "description": "S3, Glue, Lake Formation, Athena, EMR, DataZone. Data lake architecture, governance, query engines, and ETL at scale."
+  },
+  "questions": [
+    {
+      "id": "lake001",
+      "scenario": "A data engineering team is choosing a file format for a 50 TB analytics data lake on S3. Workloads: 90% read-heavy analytical queries (filter by date, aggregate by category) via Athena and EMR Spark; 10% writes (daily appends, occasional updates).",
+      "question": "Which file format BEST fits this workload?",
+      "choices": [
+        "JSON line-delimited (NDJSON) \u2014 human-readable, schema-flexible, easy to debug; well-supported across query engines",
+        "Apache Iceberg on S3 \u2014 table format providing ACID semantics, schema evolution, time travel, hidden partitioning, and engine-agnostic access (Athena, Spark, Trino, Snowflake); best for read-heavy analytics with mixed update workloads",
+        "Apache Parquet \u2014 columnar format with predicate pushdown, column pruning, dictionary encoding, and good compression; native support in Athena/Glue/EMR/Redshift Spectrum; excellent for analytical reads",
+        "CSV with gzip compression \u2014 universally compatible, simple, compressed; standard for analytics warehousing"
+      ],
+      "correct": 1,
+      "explanation": "File format hierarchy for analytics data lakes:\n\u2022 PARQUET (columnar file format): excellent compression, column pruning, predicate pushdown. The de facto file format for analytics. Works for read-heavy with infrequent updates. Each Parquet file is immutable.\n\u2022 ICEBERG / DELTA LAKE / HUDI (table formats): a layer ABOVE file formats (typically Parquet underneath). Add ACID transactions, schema evolution, time travel, hidden partitioning, atomic appends/updates/deletes, engine-agnostic. Best for mixed read+write where you need transactional semantics.\n\u2022 ICEBERG specifically: AWS Athena native support, Glue Catalog integration, S3 Tables (Iceberg-native managed S3 buckets), broadest engine ecosystem (Spark, Trino, Snowflake, BigQuery, Athena, EMR).\n\u2022 JSON / CSV: compatible but inefficient for large analytics; no predicate pushdown, large size.\n\nFor the described workload (90% read, 10% write with updates), Iceberg-on-Parquet is the modern choice \u2014 gets all Parquet's analytical benefits plus transactional updates without managing manual rewrites.",
+      "pattern": "Data lake format ladder: Parquet for read-only/append-only analytics; Iceberg/Delta/Hudi for read+write with ACID; CSV/JSON for raw landing zone before transformation; ORC for Hive-heavy ecosystems. AWS bias: Iceberg has the broadest first-class AWS support (Athena, Glue, EMR, S3 Tables). Pair with: partitioning strategy (date partitioned for time-series), file size targets (~128MB-1GB Parquet), Glue Data Catalog for metadata.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Using Apache Iceberg with AWS analytics",
+          "url": "https://docs.aws.amazon.com/athena/latest/ug/querying-iceberg.html"
+        }
+      ]
+    },
+    {
+      "id": "lake002",
+      "scenario": "A team manages a data lake with 200 tables across multiple S3 buckets. They want centralized: schema registry, partition discovery, metadata search, and engine integration (Athena, EMR, Redshift Spectrum, SageMaker).",
+      "question": "Which AWS service is PURPOSE-BUILT for this metadata layer?",
+      "choices": [
+        "AWS Lake Formation Catalog \u2014 Lake Formation provides its own catalog independent of Glue; choose between Glue Catalog (legacy) and Lake Formation Catalog (modern). The Lake Formation Catalog supersedes Glue Catalog in regions where both are available and is the path forward for new data lakes",
+        "Amazon DataZone metadata catalog \u2014 DataZone is the AWS-recommended metastore replacing Glue Data Catalog for new data lakes. DataZone's catalog is the modern federation layer that subsumes Glue Catalog functionality and adds business-glossary and lineage features as native primitives",
+        "AWS Glue Data Catalog \u2014 managed Hive-compatible metastore; stores table schemas, partitions, locations; integrates natively with Athena, EMR, Redshift Spectrum, SageMaker, EMR Serverless, Lake Formation; supports Glue Crawlers (auto-discover schemas), federation to external metastores; Catalog API for programmatic access",
+        "Amazon RDS PostgreSQL with custom metadata schema \u2014 store table definitions and partitions in a PostgreSQL schema; query engines integrate via JDBC connector to look up metadata at query planning time. The PostgreSQL-backed approach gives full SQL flexibility on the metadata model"
+      ],
+      "correct": 2,
+      "explanation": "AWS Glue Data Catalog:\n\u2022 Hive Metastore-compatible managed metadata service.\n\u2022 ENTITIES: databases (logical grouping) \u2192 tables (schema + S3 location + format) \u2192 partitions (S3 sub-locations with partition values).\n\u2022 POPULATION: Glue Crawlers (auto-detect schemas from S3 data), Glue ETL jobs (programmatic table creation), Athena DDL, manual API.\n\u2022 INTEGRATION: Athena (default catalog), EMR (Hive metastore replacement), Redshift Spectrum, SageMaker (Feature Store, training data), EMR Serverless, Spark on EMR/EMR-on-EKS, Trino.\n\u2022 FEDERATION: connect external metastores (Hive on-prem, Snowflake, etc.).\n\u2022 ACCESS CONTROL: integrated with Lake Formation for fine-grained permissions.\n\nB: DataZone is a data-discovery and governance UI that USES Glue Catalog, doesn't replace it. C: PostgreSQL is not the AWS metastore. D: Lake Formation USES Glue Catalog as the underlying store; permissions layer is added.",
+      "pattern": "Lake metadata stack: Glue Data Catalog (the metastore), Glue Crawlers (auto-schema discovery), Lake Formation (fine-grained permissions on top), DataZone (business-user discovery + governance UI on top of Catalog). All work together. Don't roll your own catalog.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Glue Data Catalog",
+          "url": "https://docs.aws.amazon.com/glue/latest/dg/components-overview.html"
+        }
+      ]
+    },
+    {
+      "id": "lake003",
+      "scenario": "A company wants column-level access control: analyst users can see all columns of the 'customers' table EXCEPT 'ssn' and 'date_of_birth'. The data lives in S3, queried via Athena.",
+      "question": "Which AWS service IMPLEMENTS column-level data lake permissions?",
+      "choices": [
+        "AWS Glue table-level IAM permissions \u2014 Glue's IAM model includes column-level grants natively via the glue:GetTableColumns and glue:GetPartitionColumns actions which can be scoped per column name. No Lake Formation is required for column-level permissions on Glue Catalog tables",
+        "S3 bucket policies \u2014 write a bucket policy that conditionally denies access to specific columns based on the requesting principal's IAM tags. The bucket policy uses condition keys on the s3:GetObject action to filter object content per principal, providing column-level enforcement at the S3 layer",
+        "AWS Lake Formation \u2014 fine-grained permissions on Glue Catalog tables: column-level (allow/deny specific columns), row-level (filter rows by predicate), cell-level (combine row+column), tag-based (LF-Tags for ABAC); enforced when query engines (Athena, EMR, Redshift Spectrum, EMR Serverless) read through Lake Formation; works with cross-account data sharing too",
+        "Athena workgroup configuration \u2014 configure column-level masks in the workgroup to hide specific columns from query results. The workgroup's column-mask setting maps user roles to allowed columns, applying a transparent mask in query output for any unauthorized column reference"
+      ],
+      "correct": 2,
+      "explanation": "AWS Lake Formation provides fine-grained access control on Glue Catalog tables:\n\u2022 COLUMN-LEVEL: GRANT SELECT (col1, col2) ON table1 TO principal; deny via not-listing.\n\u2022 ROW-LEVEL: filter expressions (e.g., region = 'EU') applied as predicates at query time.\n\u2022 CELL-LEVEL: combination of row + column.\n\u2022 LF-TAGS: tag-based access control (ABAC) \u2014 tag tables/columns/databases with LF-Tags; grant by tag rather than by name (scales for many tables).\n\u2022 ENFORCEMENT: query engines (Athena, Redshift Spectrum, EMR Spark, EMR Serverless, Glue ETL) check Lake Formation grants when accessing the data; engines see only permitted columns/rows.\n\u2022 CROSS-ACCOUNT: Lake Formation grants extend across accounts via RAM share + LF-Tags or named permissions.\n\nB: bucket policies are at the S3 object level; they can't see columns within Parquet files. C: Glue IAM doesn't include column-level. D: Athena workgroups manage query execution settings, not column masking.",
+      "pattern": "Data lake permissions stack: IAM (broad coverage, AWS API level) + Lake Formation (column/row/cell/tag-based, query-engine-enforced) + S3 bucket policies (object-level encryption-and-access, lower priority once Lake Formation is enabled). For PII: column-level masks; for tenant isolation: row-level filters; for ABAC: LF-Tags.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Lake Formation fine-grained permissions",
+          "url": "https://docs.aws.amazon.com/lake-formation/latest/dg/access-control-fine-grained.html"
+        }
+      ]
+    },
+    {
+      "id": "lake004",
+      "scenario": "An analyst running a 100GB Athena query is told the workload is too expensive. The team wants to optimize cost AND performance. The data is uncompressed CSV files in many small files, no partitioning.",
+      "question": "Select the TWO optimizations that reduce Athena cost and improve performance.",
+      "choices": [
+        "Partition data by frequently-filtered columns (e.g., date, region) \u2014 partition pruning eliminates scanning irrelevant partitions; combine with file compaction so each partition has appropriately-sized files (~128MB-1GB) instead of many small ones",
+        "Switch from Athena to Amazon Redshift Spectrum \u2014 Spectrum scans S3 data faster than Athena and uses different cost model",
+        "Increase the Athena workgroup's data scanned limit so queries don't get throttled, allowing more concurrent processing",
+        "Convert source data to Parquet (or Iceberg-on-Parquet) with Snappy/ZSTD compression \u2014 Athena charges per-byte-scanned; columnar format with column pruning + compression typically reduces scanned bytes 5-30x for analytical queries",
+        "Enable Athena's auto-cache feature in the workgroup configuration so subsequent queries reuse previous query results without re-scanning data"
+      ],
+      "correctMulti": [
+        0,
+        3
+      ],
+      "explanation": "Athena cost = bytes scanned (free per query but compute is paid per scan). Optimizations:\n\u2022 COLUMNAR FORMAT (Parquet): only the queried columns get scanned. Massive reduction in scanned bytes.\n\u2022 COMPRESSION (Snappy fast/decompresses quickly, ZSTD better ratio, GZIP slowest decompression): reduces both storage and bytes scanned.\n\u2022 PARTITIONING: by date, region, etc. Athena prunes partitions matching WHERE clause (where path-based partitioning is set up via Glue Catalog or Iceberg hidden partitioning).\n\u2022 FILE SIZE COMPACTION: many small files = many round-trips and serialization overhead. Compact to ~128MB-1GB per file.\n\u2022 PROJECTION PUSHDOWN, PREDICATE PUSHDOWN: Parquet supports both natively.\n\u2022 ICEBERG TABLES: hidden partitioning, automatic compaction (S3 Tables managed compaction).\n\nC: workgroup limits don't optimize cost. D: Athena query result caching exists but isn't a query-cost optimization for new queries; it skips re-execution. E: Spectrum is a different service, also charged per-byte; same optimizations apply.",
+      "pattern": "Athena optimization checklist: 1) Parquet/Iceberg format, 2) compression (Snappy default), 3) partitioning aligned with query patterns, 4) file size compaction (~128MB-1GB), 5) workgroup with max-bytes-scanned limit (cost guardrail), 6) approximate functions where applicable, 7) Athena query result reuse for repeated queries. Combine for 50-100x cost/perf improvement.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Top Athena performance tips",
+          "url": "https://docs.aws.amazon.com/athena/latest/ug/performance-tuning.html"
+        }
+      ]
+    },
+    {
+      "id": "lake005",
+      "scenario": "A team uses EMR for Spark workloads. They debate EMR on EC2 vs EMR Serverless vs EMR on EKS for cost-efficient batch ETL with variable hourly load.",
+      "question": "Which EMR option FITS variable-load Spark batch ETL?",
+      "choices": [
+        "EMR Serverless is suitable only for streaming workloads; for batch use EMR on EC2 with Spot instances managed manually via Auto Scaling Groups. The Serverless mode is engineered around streaming continuous jobs and lacks the dynamic resource adjustment needed for batch's variable shape",
+        "EMR on EKS exclusively \u2014 only EMR-on-EKS supports Spark; the other options are for Hive-only workloads because EMR Serverless and EMR on EC2 use older runtime engines that don't include the latest Spark distribution. EMR-on-EKS with the spark-operator is the modern Spark path",
+        "EMR on EC2 with persistent on-demand cluster \u2014 keep cluster running 24/7 for instant job start; eliminates cluster startup latency entirely. The fixed cluster cost is offset by the elimination of cluster bootstrap time, which becomes significant for variable workloads with frequent small jobs",
+        "EMR Serverless \u2014 fully managed, auto-scaling Spark/Hive runtime; no cluster sizing/management; pay only for compute used during job execution; auto-scales workers up and down within job; ideal for variable, intermittent batch workloads where cluster idle cost matters"
+      ],
+      "correct": 3,
+      "explanation": "EMR options:\n\u2022 EMR ON EC2 (classic): provision an EC2 cluster (master + core + task nodes); long-running or transient (job-flow + auto-terminate). Use Spot for task nodes to reduce cost. Best when: predictable load, need full Hadoop ecosystem (HBase, Presto in addition to Spark/Hive), specific instance types, deep customization.\n\u2022 EMR SERVERLESS: managed Spark or Hive runtime. No cluster \u2014 submit jobs, EMR auto-scales workers. Pay per-second for compute used. Best when: variable load, batch ETL, don't want to manage clusters, intermittent jobs.\n\u2022 EMR ON EKS: Spark on customer-managed EKS cluster. Best when: shared K8s infrastructure, multi-tenant, specific networking/IAM patterns.\n\u2022 AWS GLUE (related but separate): managed Spark for ETL specifically; serverless; tighter Glue Catalog integration; Glue jobs.\n\nFor variable-load batch ETL, EMR Serverless or AWS Glue ETL are typical choices. B (24/7 EC2) is wasteful for variable load. C is wrong (Spark works on all three). D is fabricated.",
+      "pattern": "EMR/Spark on AWS: EMR Serverless or Glue (variable load, batch ETL, no cluster mgmt) > EMR on EKS (multi-tenant K8s) > EMR on EC2 (predictable + custom). Use Spot for cost. Glue Catalog as metastore. ADOT for observability. EMR Studio for development.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "EMR Serverless",
+          "url": "https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/emr-serverless.html"
+        }
+      ]
+    },
+    {
+      "id": "lake006",
+      "scenario": "An organization has 50 data producers and 200 data consumers across many AWS accounts. They want a self-service portal where consumers discover datasets, request access, and producers govern their data \u2014 with lineage and quality visibility.",
+      "question": "Select the TWO services that together implement the data-mesh governance pattern (publish/discover/subscribe with grant enforcement).",
+      "choices": [
+        "Amazon QuickSight as a data discovery layer \u2014 QuickSight catalogs all dataset sources and provides subscription workflows across the org",
+        "Amazon DataZone \u2014 managed data-mesh service; producers publish data products, consumers discover via business-friendly catalog, with built-in subscription request/approval workflow",
+        "AWS Lake Formation \u2014 provides the grant enforcement that turns DataZone subscriptions into actual fine-grained permissions on Glue Catalog tables and S3 data",
+        "AWS Glue Data Catalog with cross-account sharing alone \u2014 Glue provides the data-mesh discovery and subscription workflow without additional services",
+        "AWS Resource Access Manager (RAM) sharing of Glue databases \u2014 RAM's resource sharing implements the publish/subscribe model directly"
+      ],
+      "explanation": "(B) DataZone is the managed data-mesh service with publish/discover/subscribe workflows. (C) Lake Formation provides the grant enforcement that DataZone uses to convert approved subscriptions into actual table/column/row access. Together they form the canonical AWS data-mesh stack. Wrong: (D) Glue Catalog sharing is a primitive but doesn't include subscription workflows. (A) QuickSight is a BI tool, not a data-mesh governance service. (E) RAM is a low-level sharing primitive without the publish/subscribe and approval workflows.",
+      "pattern": "Data-mesh governance = DataZone (publish/discover/subscribe) + Lake Formation (grant enforcement).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "What is Amazon DataZone",
+          "url": "https://docs.aws.amazon.com/datazone/latest/userguide/what-is-datazone.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "lake007",
+      "scenario": "A team has data in S3, querying via Athena. They want to combine S3 data with data in Aurora PostgreSQL and DynamoDB, in a single SQL query, without ETL'ing the operational data into S3.",
+      "question": "Which Athena feature ENABLES federated queries?",
+      "choices": [
+        "Use AWS Data Pipeline to ETL operational data into S3 every hour; Athena queries the S3 mirror, not the live operational store. The hourly ETL keeps the S3 mirror sufficiently current for analytical queries, and Athena's S3 query path is faster than direct database queries against operational stores",
+        "Athena Glue Federation \u2014 Glue Catalog includes connectors to RDS and DynamoDB that Athena queries through. Glue's catalog federation feature exposes operational sources as catalog tables, and Athena's normal SQL works against them by routing through the Glue connector layer",
+        "Athena Cross-Source Queries \u2014 built-in feature that auto-discovers RDS instances and DynamoDB tables in the AWS account and queries them. The cross-source query engine inspects the account's RDS and DynamoDB resources via the Resources API and exposes them as Athena catalogs without explicit configuration",
+        "Athena Federated Query \u2014 Athena query engine connects to non-S3 sources (RDS/Aurora, DynamoDB, OpenSearch, Redshift, MySQL/PostgreSQL on-prem, BigQuery, Snowflake, MSSQL, etc.) via Lambda-based connectors; write SQL joining S3 (data lake) and operational sources; AWS publishes a library of pre-built connectors; custom connectors via the connector SDK"
+      ],
+      "correct": 3,
+      "explanation": "Athena Federated Query:\n\u2022 Connectors deployed as Lambda functions in your account.\n\u2022 Pre-built AWS connectors: RDS/Aurora MySQL/PostgreSQL, DynamoDB, OpenSearch, Redshift, CloudWatch Logs/Metrics, Cassandra, DocumentDB, Neptune, Timestream, Snowflake, BigQuery, SAP HANA, Vertica, SQL Server, more.\n\u2022 REGISTERED in Athena as a 'data source'; Athena queries them with SQL.\n\u2022 PERFORMANCE: connector reads from source on-demand; for large data, pre-aggregate at source or cache in S3.\n\u2022 PARTIAL PUSHDOWN: where supported, predicates push to source.\n\u2022 CROSS-SOURCE JOINS: federated SQL can join across S3 + RDS + DynamoDB in one query.\n\nB, C describe fabricated features. D is the workaround Athena Federated Query avoids.",
+      "pattern": "Federation patterns: Athena Federated Query (Lambda connectors, broad source support, on-demand), Redshift Spectrum (S3 + Redshift native), Aurora zero-ETL to Redshift (real-time replication, no Lambda needed), Glue ETL (pull and consolidate). Choose by query frequency and data size.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Athena Federated Query",
+          "url": "https://docs.aws.amazon.com/athena/latest/ug/connect-to-a-data-source.html"
+        }
+      ]
+    },
+    {
+      "id": "lake008",
+      "scenario": "A team uses AWS Glue ETL jobs to transform data nightly. The jobs sometimes fail mid-run and cost-overrun. They want better job orchestration and lineage visibility.",
+      "question": "Select the TWO AWS services that complement Glue ETL for orchestration and lineage.",
+      "choices": [
+        "Use only Glue Workflows \u2014 Workflows are the AWS-recommended replacement for Step Functions for ETL pipelines",
+        "AWS Data Pipeline (ADP) for orchestration \u2014 ADP is the modern, recommended ETL orchestration; Step Functions is for application workflows only",
+        "AWS Step Functions for orchestration (DAG of Glue jobs, Lambda, Athena queries, EMR steps with branching, retries, parallel execution)",
+        "AWS Lambda triggers chained together \u2014 chain Lambda functions where each triggers the next on completion via SNS or direct invoke; this is the idiomatic AWS ETL orchestration",
+        "AWS Glue Data Quality + DataZone for lineage (Glue captures column-level lineage on jobs; DataZone integrates lineage views from connected sources for end-to-end tracking)"
+      ],
+      "explanation": "(C) Step Functions provides the production-grade orchestration with DAG/branching/retry semantics over Glue/Lambda/Athena/EMR. (E) Glue Data Quality + DataZone delivers lineage tracking. Together they cover the orchestration + lineage gap. Wrong: (B) Data Pipeline is being deprecated. (D) Chained Lambda is brittle for production ETL. (A) Glue Workflows is acceptable for simple cases but not the universal replacement for Step Functions.",
+      "pattern": "Glue complement: Step Functions (orchestration) + Glue Data Quality/DataZone (lineage).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Step Functions for ETL",
+          "url": "https://docs.aws.amazon.com/step-functions/latest/dg/sample-etl-orchestration.html"
+        }
+      ],
+      "correctMulti": [
+        2,
+        4
+      ]
+    },
+    {
+      "id": "lake009",
+      "scenario": "A team needs strict data quality enforcement: detect and quarantine bad records BEFORE they enter the main analytics tables. Examples: rows with NULLs in required columns, value-out-of-range, schema violations.",
+      "question": "Which AWS service is PURPOSE-BUILT for data quality?",
+      "choices": [
+        "AWS Glue Data Quality (built into Glue ETL and Glue Studio) \u2014 define DQDL rules at ingestion or as a separate quality job; results land in CloudWatch and Glue Catalog. Native managed data quality without custom Lambda",
+        "AWS Lambda + custom Python validation in every ETL pipeline \u2014 there's no managed AWS data quality service; build it in Lambda by invoking validation functions on each record. The custom approach gives full flexibility on rule expression and integrates with any orchestration framework",
+        "Amazon DataZone Data Quality \u2014 DataZone has built-in rule engine for ETL-time quality enforcement via the DataZone DQ rules feature. Rules are authored in a DSL and applied automatically as part of every DataZone-managed ETL job, with results stored in DataZone's metadata catalog",
+        "AWS Macie data classification \u2014 Macie scans data lake objects for quality violations and quarantines bad records by moving them to a separate S3 prefix. Macie's quality classifier extends the PII detection model to general data quality issues like missing fields, invalid formats, and out-of-range values"
+      ],
+      "correct": 0,
+      "explanation": "AWS Glue Data Quality:\n\u2022 Built on the open-source Deequ library.\n\u2022 DQDL (Data Quality Definition Language) for rule definition: e.g., 'Completeness \"customer_id\" >= 0.99', 'Uniqueness \"order_id\" = 1.0', 'ColumnValues \"age\" between 0 and 120'.\n\u2022 EVALUATION targets: Glue Catalog tables (scan periodically) OR within Glue ETL jobs (evaluate transform input/output).\n\u2022 RULESETS: collections of rules; reusable across tables.\n\u2022 ACTIONS in ETL: fail job, quarantine bad records to a separate location, just emit metrics.\n\u2022 OBSERVABILITY: results go to CloudWatch metrics, DataZone (data product quality view), S3 reports.\n\u2022 ANOMALY DETECTION: ML-based detection of quality drift over time.\n\nB: DataZone DISPLAYS Glue Data Quality results but doesn't have its own rule engine. C: Macie is for PII discovery, not quality. D is wrong (Glue Data Quality exists).",
+      "pattern": "Data quality stack: Glue Data Quality (rules, measurement, anomaly detection) \u2192 ETL integration (fail/quarantine on violation) \u2192 CloudWatch metrics + alerting \u2192 DataZone for visibility to stakeholders. Pair with: schema enforcement (Iceberg schema evolution rules), referential integrity checks, freshness SLAs.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Glue Data Quality",
+          "url": "https://docs.aws.amazon.com/glue/latest/dg/glue-data-quality.html"
+        }
+      ]
+    },
+    {
+      "id": "lake010",
+      "scenario": "An organization stores 5 PB in S3. They want to optimize storage cost: some data is hot (queried daily), some warm (weekly), some cold (yearly). They want automatic tiering based on access patterns.",
+      "question": "Which S3 storage class FITS access-pattern-based automatic tiering?",
+      "choices": [
+        "S3 Intelligent-Tiering \u2014 automatically moves objects between Frequent Access, Infrequent Access, Archive Instant Access, Archive Access, and Deep Archive tiers based on actual access patterns; small per-object monitoring fee; no retrieval fees for Frequent/IA/AIA; no lifecycle policy management needed",
+        "S3 Outposts \u2014 moves objects between local and regional tiers automatically based on access frequency. Outposts' tiering between local Outposts storage and the connected AWS Region replicates the Intelligent-Tiering pattern across the on-prem and cloud boundaries",
+        "S3 Standard with manual lifecycle policies \u2014 write S3 lifecycle rules to transition objects to Standard-IA after 30 days, Glacier Flexible after 90 days, Deep Archive after 180 days based on age. The deterministic age-based transitions provide predictable storage cost progression for stable access patterns",
+        "S3 Glacier Flexible Retrieval \u2014 Glacier provides automatic intelligent tiering across all retrieval speeds based on access patterns. The single Glacier storage class internally routes objects to the optimal retrieval tier (Expedited/Standard/Bulk) based on observed access frequency"
+      ],
+      "correct": 0,
+      "explanation": "S3 Intelligent-Tiering:\n\u2022 AUTOMATIC TIERING based on access patterns (no lifecycle rules to maintain).\n\u2022 TIERS: Frequent Access (hot), Infrequent Access (90 days no access), Archive Instant Access (90+ days, optional), Archive Access (90+ days, opt-in), Deep Archive Access (180+ days, opt-in).\n\u2022 MONITORING FEE: small per-object fee (~$0.0025/1000 objects/month); for small objects (<128KB), Intelligent-Tiering treats as Frequent (no tier movement).\n\u2022 NO RETRIEVAL FEES for Frequent/IA/AIA tiers (a key advantage over manual lifecycle to Standard-IA).\n\u2022 ARCHIVE TIERS: minute-to-hour retrieval times.\n\nVS LIFECYCLE POLICIES (C): manual rules based on age, not actual access patterns. Useful for predictable access patterns (e.g., 'logs older than 90 days are cold'). Intelligent-Tiering for unpredictable.\n\nC: Glacier is one tier, not auto-tiering. D: Outposts is on-prem/local AWS hardware, not auto-tiering.",
+      "pattern": "S3 cost optimization: Intelligent-Tiering for unpredictable access (default for many use cases); Lifecycle policies for predictable access (logs, backups); manual class for known hot (Standard) or cold (Glacier Deep Archive) data. S3 Storage Lens for visibility. Compress and Parquet'ify to reduce raw GB.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "S3 Intelligent-Tiering",
+          "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/intelligent-tiering.html"
+        }
+      ]
+    },
+    {
+      "id": "lake011",
+      "scenario": "A team has built an Iceberg table on S3 with daily partitioned writes. After 6 months, query performance has degraded \u2014 many small files per partition, and metadata overhead is high.",
+      "question": "Which APPROACH addresses Iceberg-table performance degradation?",
+      "choices": [
+        "Migrate to Parquet without Iceberg \u2014 Iceberg's metadata overhead always grows over time and cannot be controlled",
+        "Increase Athena workgroup memory limit to handle larger Iceberg metadata payloads via the Memory-Per-Query parameter; the issue is engine-side memory pressure when reading large manifest lists, not table-side accumulation; configure the WorkgroupConfigurationUpdates with a higher MemoryLimit",
+        "Periodically run Iceberg table maintenance: compaction (merge small files into larger ones \u2014 typical target 128MB-512MB), expire old snapshots (Iceberg retains history; expiration limits storage cost and speeds metadata reads), remove orphan files; AWS S3 Tables AUTOMATES these operations on managed Iceberg tables; for self-managed Iceberg, run via Spark/EMR/Athena maintenance commands",
+        "Convert Iceberg back to a Glue Catalog Hive-style table using the iceberg-to-hive migration utility \u2014 Hive-style tables don't accumulate the manifest and snapshot overhead Iceberg requires for ACID semantics; the conversion is supported via Athena's ALTER TABLE FORMAT statement"
+      ],
+      "correct": 2,
+      "explanation": "Iceberg table maintenance:\n\u2022 COMPACTION (rewrite_data_files): merges small files (caused by streaming writes or many small batch appends) into larger ones (target 128MB-512MB). Improves query performance via fewer file open/close operations.\n\u2022 SNAPSHOT EXPIRATION: Iceberg retains snapshot history (for time travel). Old snapshots' data files accumulate. Expire snapshots beyond retention window to free storage.\n\u2022 ORPHAN FILE REMOVAL: data files no longer referenced by any snapshot can be deleted.\n\u2022 METADATA REWRITE (rewrite_manifests): consolidates manifest files for faster planning.\n\u2022 SCHEDULED via EMR/Athena/Glue with Spark scripts.\n\u2022 AWS S3 TABLES (2024+): managed Iceberg-native S3 buckets that AUTOMATE compaction, snapshot expiration, and other maintenance \u2014 no manual job scheduling.\n\nB, C, D have factual errors.",
+      "pattern": "Iceberg maintenance: regular compaction (daily or weekly depending on write volume), snapshot expiration (retain N days/snapshots), orphan cleanup. AWS S3 Tables automates this. For self-managed Iceberg: Glue or EMR scheduled jobs running rewrite_data_files, expire_snapshots, remove_orphan_files. Monitor file count and metadata file size.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Apache Iceberg table maintenance",
+          "url": "https://docs.aws.amazon.com/athena/latest/ug/querying-iceberg-managing-tables.html"
+        }
+      ]
+    },
+    {
+      "id": "lake012",
+      "scenario": "A company uses Lake Formation for data governance. They want producer accounts to share data with consumer accounts WITHOUT copying the data, with the producer maintaining control of permissions.",
+      "question": "Which Lake Formation feature ENABLES cross-account zero-copy sharing?",
+      "choices": [
+        "AWS PrivateLink with the Lake Formation endpoint service \u2014 consumers create endpoints to access producer data over private network without copying. The PrivateLink endpoint provides a private path to the producer's Lake Formation, and the consumer's queries route through the endpoint as if local",
+        "S3 Cross-Region Replication of the underlying data into the consumer's account \u2014 replication is the standard cross-account data sharing method because it makes the data physically available in the consumer's account. Combined with the consumer's own Glue Catalog crawler, the consumer can query the replicated data directly",
+        "DataSync to copy the data lake to the consumer's account on a schedule \u2014 DataSync handles cross-account data sharing for Lake Formation by replicating S3 objects and Glue Catalog metadata to the consumer's AWS account. The scheduled replication keeps the consumer's copy current within the configured window",
+        "Lake Formation cross-account share via AWS RAM: producer GRANTS Lake Formation permissions on a database/table to a consumer account (or organization); RAM share is auto-created; consumer creates a 'resource link' in their Glue Catalog pointing to the shared resource; consumers query via Athena/Spark/Redshift without data copying; permissions are enforced at query time (column/row/cell-level still apply)"
+      ],
+      "correct": 3,
+      "explanation": "Lake Formation cross-account sharing:\n\u2022 PRODUCER GRANT: in Lake Formation, grant permissions (SELECT, DESCRIBE, ALTER, etc.) on database/table to a target principal (account ID, role ARN, organization).\n\u2022 AWS RAM: Lake Formation grants automatically create a RAM resource share.\n\u2022 CONSUMER ACCEPTS: in consumer account, the share appears; consumer creates a RESOURCE LINK in their Glue Catalog pointing to the producer's database/table.\n\u2022 QUERY: consumer's queries via Athena, EMR, Redshift Spectrum, Glue ETL access through the resource link; Lake Formation enforces column/row/cell permissions at query time.\n\u2022 ZERO-COPY: data stays in producer's S3; access is read-only by default.\n\u2022 LF-TAGS: tag-based grants scale across many tables.\n\u2022 DATAZONE: orchestrates the whole flow with subscription workflow on top.\n\nB, C describe data-copying patterns (the opposite of zero-copy). D: PrivateLink doesn't apply here.",
+      "pattern": "Cross-account data sharing: Lake Formation grant + RAM share + Glue Catalog resource link in consumer = zero-copy. DataZone wraps this with business workflow. Permissions enforced at query time. Audit via CloudTrail. For non-S3 sources (Redshift), Redshift cross-account data sharing has its own mechanism.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Cross-account data sharing in Lake Formation",
+          "url": "https://docs.aws.amazon.com/lake-formation/latest/dg/sharing-catalog-resources.html"
+        }
+      ]
+    },
+    {
+      "id": "lake013",
+      "scenario": "A company collects clickstream data: 100,000 events/sec from web/mobile apps. They want to land it in the data lake (S3) for analytics, with minimal latency, in Parquet format, partitioned by date and event_type.",
+      "question": "Select the TWO services that together implement managed real-time-to-lake ingestion (~100k events/sec to Parquet on S3).",
+      "choices": [
+        "Amazon Kinesis Data Streams (or Amazon MSK) for the high-throughput managed ingestion buffer with durability and consumer fan-out",
+        "AWS DataSync polling client devices for new events every 30 seconds and writing to S3 via the high-frequency polling mode",
+        "Direct S3 PutObject from each client app using temporary Cognito-issued credentials, with each client writing Parquet files directly to S3",
+        "Amazon Data Firehose for buffered delivery to S3 with format conversion (JSON \u2192 Parquet via Glue Schema), dynamic partitioning by date/event_type, and S3 prefix templates",
+        "AWS Lambda triggered by every event; Lambda writes directly to S3 \u2014 at 100k invocations/sec the workload is well within Lambda's concurrency limits"
+      ],
+      "explanation": "(A) Kinesis Data Streams or MSK is the right ingestion-buffer primitive at 100k events/sec. (D) Firehose handles the buffered delivery with format conversion (JSON \u2192 Parquet) and partitioning, producing the lake-ready file layout. Wrong: (B) DataSync is for file-system migration, not high-throughput event ingestion. (C) Direct S3 PutObject at 100k/sec creates many small Parquet files (anti-pattern) and overwhelms S3 prefix sharding. (E) Lambda per-event at 100k/sec hits concurrency limits and is far more expensive than Firehose.",
+      "pattern": "Real-time \u2192 lake ingestion = Kinesis/MSK (buffer) + Firehose (format-converted S3 delivery).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Data Firehose dynamic partitioning",
+          "url": "https://docs.aws.amazon.com/firehose/latest/dev/dynamic-partitioning.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "lake014",
+      "scenario": "A team wants to implement zero-ETL: data in Aurora PostgreSQL should be available in Amazon Redshift for analytics within seconds, without writing ETL pipelines.",
+      "question": "Which AWS feature DELIVERS zero-ETL Aurora\u2192Redshift?",
+      "choices": [
+        "Configure Aurora as a Redshift Spectrum external schema \u2014 Spectrum reads Aurora data on-demand for queries, avoiding any data movement",
+        "AWS Lake Formation row-level and column-level security: define filters per IAM principal/group; queries from Athena, EMR, Redshift Spectrum automatically apply the filters. Combine with LF tags for permission management at scale",
+        "Use AWS Database Migration Service (DMS) with continuous replication enabled \u2014 DMS is the only AWS service for Aurora-to-Redshift continuous replication",
+        "Build a Glue ETL job that reads Aurora via JDBC and writes to Redshift every minute \u2014 this is the AWS-recommended zero-ETL pattern"
+      ],
+      "correct": 1,
+      "explanation": "Aurora zero-ETL integration with Amazon Redshift:\n\u2022 Configure once: define source (Aurora cluster), target (Redshift cluster).\n\u2022 MANAGED CDC: AWS reads Aurora's transaction log, replicates changes to Redshift in seconds.\n\u2022 NO ETL CODE: no DMS, no Glue, no Lambda, no Firehose to manage.\n\u2022 MULTI-DATABASE/MULTI-SOURCE: many Aurora clusters can replicate to one Redshift target.\n\u2022 SOURCES: Aurora MySQL, Aurora PostgreSQL, RDS for MySQL, DynamoDB (similar zero-ETL).\n\u2022 ALSO ZERO-ETL: DynamoDB \u2192 OpenSearch, DynamoDB \u2192 Redshift.\n\nB: Glue ETL is the manual pipeline approach zero-ETL replaces. C: DMS supports continuous replication but requires more configuration than zero-ETL. D: Spectrum reads S3 data, not Aurora directly.",
+      "pattern": "Zero-ETL options: Aurora/RDS \u2192 Redshift, DynamoDB \u2192 Redshift, DynamoDB \u2192 OpenSearch, S3 \u2192 Redshift via auto-copy. Replaces traditional ETL for source-to-analytics flows. Trade-off: less transformation flexibility than Glue/dbt; if you need transformations, Aurora/DynamoDB \u2192 Redshift then dbt models or materialized views in Redshift.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora zero-ETL integrations with Redshift",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/zero-etl.html"
+        }
+      ]
+    },
+    {
+      "id": "lake015",
+      "scenario": "A team uses AWS Glue Crawlers to discover schemas in their S3 data lake. They notice the crawler creates many tables for what should be one table (because of slight format differences across folders).",
+      "question": "What is LIKELY happening, and which approach FIXES it?",
+      "choices": [
+        "Glue Crawlers always create one table per S3 folder by design; this is correct and intended behavior because each folder represents a separate dataset boundary in the AWS data lake reference architecture; consolidating tables across folders is not the AWS-recommended pattern",
+        "Glue Crawler classifies similar-but-not-identical schemas as separate tables. To consolidate, set the crawler's 'Table grouping' setting to combine schemas across paths, OR define an explicit schema (CREATE EXTERNAL TABLE in Athena, or programmatic Glue create_table) and use the crawler only for partition discovery, OR migrate to Iceberg tables where schema is centrally defined and crawlers aren't needed for new partition discovery",
+        "Glue Crawlers always create exactly one table per S3 folder by design and this is the correct behavior; the duplicate-table issue should be addressed at the data ingest layer by enforcing strict schema standardization upstream rather than reconfiguring the crawler or table definitions downstream",
+        "Manually merge the duplicate tables in the Glue Catalog UI after each crawler run; this is the standard AWS workflow for handling schema variations"
+      ],
+      "correct": 1,
+      "explanation": "Glue Crawler behavior:\n\u2022 Crawler scans a path and classifies schemas. When multiple subfolders have similar schemas, default behavior may create separate tables (especially if column types differ slightly, e.g., one has int vs bigint).\n\u2022 TABLE GROUPING: configure crawler to combine schemas across folders even with minor differences (uses 'TableGroupingPolicy: CombineCompatibleSchemas').\n\u2022 EXPLICIT SCHEMA: define the table schema upfront (CREATE EXTERNAL TABLE in Athena, AWS::Glue::Table in CloudFormation). Crawler only updates partitions, not schema. More predictable.\n\u2022 ICEBERG TABLES: schema is part of the Iceberg metadata; new data must conform to schema (or use schema evolution explicitly). Removes ambiguity.\n\u2022 PARTITION INDEXING: for very large partition counts, enable partition indexing for query performance.\n\nB is wrong (table grouping IS configurable). C: Athena auto-creates tables only via DDL; doesn't auto-discover. D is operationally awful.",
+      "pattern": "Glue Catalog management: explicit table definitions for predictability (IaC-managed); Crawlers for partition discovery only; Iceberg tables to eliminate schema ambiguity. Combine with Glue Data Quality for type/value validation. Lake Formation for access control on whichever pattern.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Glue Crawler grouping",
+          "url": "https://docs.aws.amazon.com/glue/latest/dg/crawler-grouping-policy.html"
+        }
+      ]
+    },
+    {
+      "id": "lake016",
+      "scenario": "A team needs to enforce row-level security on a 'sales' table in the data lake: US salespeople see only US rows, EU salespeople see only EU rows, executives see all rows.",
+      "question": "Select the TWO Lake Formation features that together implement row-AND-column-level filtering for analytics over a shared data lake.",
+      "choices": [
+        "Glue ETL job with downstream Glue Catalog tables (one per region) \u2014 the team materializes per-region tables and grants access to each separately",
+        "Lake Formation data filters \u2014 define filter expressions (e.g., region='US') applied as predicates at query time; grant filter access to specific principals; supports column-level filters in the same definition",
+        "S3 bucket policies with IAM Condition keys filtering object content \u2014 bucket policies can apply row-level predicates via the s3:Object-tagging conditions",
+        "Enforcement when query engines (Athena, EMR/Spark, Redshift Spectrum) read through Lake Formation \u2014 filters apply transparently regardless of which engine the consumer uses",
+        "Athena workgroup-level row filters \u2014 workgroups support per-workgroup row predicate templates that are applied to all queries in that workgroup"
+      ],
+      "explanation": "(B) Lake Formation data filters provide the row-and-column filtering primitive. (D) The cross-engine enforcement (Athena, EMR/Spark, Redshift Spectrum) is essential \u2014 filters apply regardless of the consumer's query engine. Wrong: (C) S3 bucket policies operate at the object level, not within object content. (A) Materializing per-region tables defeats the purpose of unified analytics. (E) Athena workgroup-level row filters are not a real Lake Formation feature.",
+      "pattern": "LF row+column filtering = data filters + cross-engine enforcement on read.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lake Formation data filters",
+          "url": "https://docs.aws.amazon.com/lake-formation/latest/dg/data-filters-about.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "lake017",
+      "scenario": "A company's data lake has 2 PB of data but Athena queries are slow because of a large number of files (~100M small files). The team wants to compact files for performance.",
+      "question": "Which approach COMPACTS data lake files at scale?",
+      "choices": [
+        "Use AWS S3 Tables (managed Iceberg buckets) \u2014 built-in automatic compaction service handles it transparently; OR write a Glue/EMR Spark job that reads source files, writes consolidated 128MB-1GB Parquet files; for non-Iceberg tables, schedule periodic compaction jobs and update Glue Catalog partition pointers; for Iceberg, the rewrite_data_files maintenance procedure (Athena, Spark) compacts within the table format",
+        "Run aws s3 sync from S3 source to S3 destination with the --merge-files flag \u2014 S3 sync includes a built-in file compaction option that consolidates small files into larger Parquet files at the destination, with optional schema-aware merging when --schema-aware is also specified",
+        "Configure Athena's auto-compact setting in the workgroup \u2014 Athena automatically compacts source files based on query patterns",
+        "Enable S3 Compaction Service in the bucket settings \u2014 S3 has a managed compaction service that runs hourly on buckets where the CompactionEnabled property is set, automatically merging small Parquet/ORC/Iceberg files into appropriately-sized blocks based on access patterns"
+      ],
+      "correct": 0,
+      "explanation": "File compaction approaches:\n\u2022 S3 TABLES (2024+): managed Iceberg-on-S3. AWS automatically runs compaction, snapshot expiration, and other maintenance. Best for new Iceberg use.\n\u2022 ICEBERG MAINTENANCE: rewrite_data_files Spark/Athena procedure on existing Iceberg tables. Schedule via Glue/EMR.\n\u2022 GLUE/EMR JOBS: for non-Iceberg (Hive-style) tables, Spark job that reads partition files, repartitions to target file size, writes back. Update Glue Catalog if location changes.\n\u2022 ATHENA CTAS: CREATE TABLE AS SELECT can write a new compacted version (less convenient).\n\u2022 PREVENT in first place: write larger files at ingest (Firehose buffer settings, batch ingest).\n\nB, C, D describe fabricated S3 features.",
+      "pattern": "File-size optimization: target 128MB-1GB Parquet files. Prevent small files via ingest buffering. Compact existing via Spark/Glue jobs or Iceberg maintenance. S3 Tables automates for managed Iceberg. Monitor via S3 Storage Lens (object count vs storage).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Optimizing file sizes in your data lake",
+          "url": "https://docs.aws.amazon.com/athena/latest/ug/performance-tuning-data-optimization-techniques.html"
+        }
+      ]
+    },
+    {
+      "id": "lake018",
+      "scenario": "A data analytics team uses Amazon QuickSight for BI dashboards. They want QuickSight to query their data lake (S3 + Glue Catalog) directly.",
+      "question": "Which QuickSight integration FITS data lake querying?",
+      "choices": [
+        "Use Amazon Athena as the data source in QuickSight \u2014 Athena queries the Glue Catalog tables; QuickSight optionally caches results in SPICE (in-memory engine for fast dashboard queries); supports row-level security via Lake Formation tags or QuickSight's own RLS; cross-account via Lake Formation share + Athena workgroup permissions",
+        "QuickSight directly mounts S3 as a data source via the new S3-Direct connector and reads Parquet/CSV files without going through Athena \u2014 bypasses query layer for performance; configure the S3 source with the file format, partitioning scheme, and schema; QuickSight handles partition pruning natively",
+        "Use Amazon Redshift Spectrum exclusively as the QuickSight data source \u2014 QuickSight only supports Spectrum (not Athena) for data lake queries because Spectrum is designed for BI workloads while Athena is optimized for ad-hoc analytics with different result-format expectations",
+        "Use Amazon Redshift Spectrum exclusively \u2014 QuickSight only supports Spectrum, not Athena, for data lake queries"
+      ],
+      "correct": 0,
+      "explanation": "QuickSight + data lake:\n\u2022 ATHENA AS DATA SOURCE: standard pattern. QuickSight uses Athena to query Glue Catalog tables. Datasets defined in QuickSight reference Athena tables/queries.\n\u2022 SPICE: QuickSight's in-memory engine. Datasets imported into SPICE for sub-second dashboard queries (vs scanning S3 each time). Refresh on schedule or on-demand.\n\u2022 DIRECT QUERY: alternatively, query Athena live for each dashboard interaction (no SPICE caching). Best when data freshness matters more than speed.\n\u2022 ROW-LEVEL SECURITY: QuickSight RLS (per-user filter rows) OR Lake Formation row filters via Athena.\n\u2022 CROSS-ACCOUNT: Lake Formation shares + Athena workgroup setup.\n\u2022 DATA SOURCES OTHER: Redshift, RDS, Aurora, OpenSearch, Snowflake, Salesforce, ServiceNow, etc.\n\nB: QuickSight doesn't directly read S3 files (other than CSV/Excel uploads). C: Catalog is metadata, not queryable directly. D: QuickSight supports both Athena and Redshift Spectrum.",
+      "pattern": "BI on data lake: QuickSight + Athena (most common); Redshift Spectrum + QuickSight for warehousing-heavy; for very large/interactive: import to SPICE on schedule. Pair with Lake Formation for RLS, Athena workgroups for cost control. Embed dashboards via QuickSight embedded analytics for customer-facing.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "QuickSight Athena data source",
+          "url": "https://docs.aws.amazon.com/quicksight/latest/user/create-a-data-set-athena.html"
+        }
+      ]
+    },
+    {
+      "id": "lake019",
+      "scenario": "A team runs nightly Spark jobs on EMR that process 10 TB of data. The job is being optimized for cost. They consider Spot instances but worry about job failures from interruptions.",
+      "question": "Select the TWO strategies for cost-effective EMR Spark on Spot.",
+      "choices": [
+        "Use Reserved Instances for all node types \u2014 RIs guarantee capacity at discounted rates that beat Spot for predictable workloads",
+        "Use EMR Managed Scaling with diversified Spot instance pools and a fallback to on-demand if Spot capacity is unavailable; combine with Spot Instance Advisor to choose interruption-friendly instance types; designs Spark to checkpoint progress so re-runs are cheap",
+        "Run all node types on Spot to maximize savings; rely on EMR's automatic node replacement to handle interruptions transparently",
+        "Disable Spark's task retry logic so jobs fail fast on Spot interruptions \u2014 failing fast is more cost-efficient than retrying",
+        "Use Spot instances ONLY for TASK nodes (which can be interrupted without killing the cluster); keep MASTER and CORE on-demand (master holds cluster state; core holds HDFS data \u2014 interruption is fatal); EMR transparently re-runs failed Spark tasks on remaining nodes"
+      ],
+      "correctMulti": [
+        1,
+        4
+      ],
+      "explanation": "EMR Spot strategy:\n\u2022 TASK NODES on Spot: task nodes don't hold HDFS data; interruption is recoverable. Spark detects task failure and re-runs on surviving nodes.\n\u2022 MASTER on On-Demand: master node interruption kills the cluster (it tracks Spark application state, YARN ResourceManager, HDFS NameNode for clusters using HDFS).\n\u2022 CORE NODES on On-Demand or Capacity-Optimized Spot: core nodes hold HDFS replicas; losing all replicas of a block fails the job. Use on-demand for safety, or Spot only when HDFS isn't critical (e.g., S3-only workflows).\n\u2022 MANAGED SCALING + DIVERSIFIED SPOT: spread across instance types/AZs; auto-scale per workload; spot fallback to on-demand.\n\u2022 CHECKPOINTING: Spark checkpoints expensive operations to S3, so re-runs after Spot interruption are cheap.\n\u2022 EMR ALSO: capacity-optimized Spot allocation strategy reduces interruption rate.\n\nC: master on Spot is high-risk. D: RIs are for steady predictable workloads (24/7 clusters); for batch, Spot is cheaper. E: defeats fault tolerance benefit.",
+      "pattern": "EMR cost-optimization recipe: Master on-demand (small instance), Core on-demand or Spot-with-care (size for HDFS needs), Task on Spot (diversified instance pool). Managed Scaling for elasticity. Checkpoint to S3. EMR Serverless or Glue for purely transient batch workloads. Monitor Spot interruption rate and adjust instance mix.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "EMR with Spot instances",
+          "url": "https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-instance-purchasing-options.html"
+        }
+      ]
+    },
+    {
+      "id": "lake020",
+      "scenario": "A team integrates AWS Lake Formation with Amazon Redshift for a unified data platform: some data in S3 (lake), some in Redshift (warehouse). Analysts query both with consistent permissions.",
+      "question": "Which integration ENABLES unified Lake Formation + Redshift permissions?",
+      "choices": [
+        "Redshift Spectrum bypasses Lake Formation by design; Lake Formation permissions only apply to Athena and EMR queries; for Redshift Spectrum, configure equivalent permissions directly in Redshift via GRANT statements on the external schema, mirroring the Lake Formation policies",
+        "Redshift Spectrum native Lake Formation integration: Redshift queries Glue Catalog tables in S3 with Lake Formation permissions enforced (column/row filters apply); for Redshift-managed tables (in the cluster), use Redshift's own GRANT/REVOKE; for unified governance, Redshift datashares can be brokered through Lake Formation as of recent integration; DataZone provides the unified catalog/discovery layer",
+        "Redshift Spectrum bypasses Lake Formation; Lake Formation permissions only apply to Athena and EMR queries",
+        "Redshift is incompatible with Lake Formation; for unified governance, migrate all data to S3 and use Athena exclusively; Redshift's columnar engine cannot integrate with Lake Formation's permission model because it uses a different metastore than Glue Catalog"
+      ],
+      "correct": 1,
+      "explanation": "Lake Formation + Redshift:\n\u2022 REDSHIFT SPECTRUM (queries S3 via Glue Catalog): Lake Formation column-level / row-level / cell-level permissions are enforced when Spectrum queries through Lake Formation-registered tables.\n\u2022 REDSHIFT INTERNAL TABLES (in the cluster): use Redshift native GRANT/REVOKE.\n\u2022 REDSHIFT DATASHARES: cross-cluster data sharing within Redshift. Recently integrated with Lake Formation for unified governance \u2014 datashares brokered through Lake Formation grants.\n\u2022 DATAZONE: provides the unified portal for data products (S3-based, Redshift-based, others) with subscription workflow.\n\nB is overstated (Lake Formation doesn't directly manage Redshift internal table grants). C is wrong (Spectrum DOES respect Lake Formation). D is wrong (Redshift coexists with Lake Formation).",
+      "pattern": "Unified data platform on AWS: Lake Formation + Glue Catalog (S3-based tables governance), Redshift Spectrum (query S3 via Spectrum), Redshift internal tables (cluster data with native grants, optionally brokered via Lake Formation), DataZone (unified portal). Audit via CloudTrail. Cross-account: Lake Formation share + Redshift datashare.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lake Formation and Redshift Spectrum",
+          "url": "https://docs.aws.amazon.com/lake-formation/latest/dg/redshift-spectrum-connect.html"
+        }
+      ]
+    }
+  ]
+}

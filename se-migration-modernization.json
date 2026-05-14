@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Migration & Modernization",
+    "id": "migration-modernization",
+    "difficulty": "expert",
+    "description": "MGN, DMS+SCT, DataSync, Snow family, App2Container, Migration Hub, Refactor Spaces, TSO Logic, Strangler pattern."
+  },
+  "questions": [
+    {
+      "id": "mig001",
+      "scenario": "A retailer has 200 VMs in on-prem VMware: a mix of Windows Server (60), RHEL (90), and Ubuntu (50). Workloads include ~40 stateful databases (SQL Server, MySQL, PostgreSQL). Migration window: 6 months. Acceptable cutover downtime per workload: 30 minutes. The team wants minimal application changes \u2014 most workloads will be lift-and-shift to start, refactored later.",
+      "question": "Which combination of AWS services FITS this migration profile?",
+      "choices": [
+        "AWS Snowball Edge devices to physically transport VM images to AWS \u2014 for 200 VMs, ship Snowball devices to the data center, copy VM images, ship back; physical transport is faster than network replication for this volume",
+        "AWS Server Migration Service (SMS) for the VMware VMs \u2014 SMS uses VMware vSphere API to snapshot and replicate; preferred over MGN because it doesn't require agents on each VM; pair with DMS for databases",
+        "AWS DataSync for all 200 VMs \u2014 DataSync replicates VM disk files from VMware to S3 then to EBS volumes; faster than agent-based replication for large fleets and supports continuous sync for low-downtime cutover",
+        "Application Migration Service (MGN) for the 200 VMs \u2014 agent-based block-level replication from VMware to AWS with test-launch and minimal-downtime cutover; DMS + SCT for the 40 databases (continuous CDC for low-downtime cutover, SCT for any heterogeneous engine conversion); Migration Hub tracks progress across both"
+      ],
+      "correct": 3,
+      "explanation": "Working the constraints: VMware source, mixed OS, lift-and-shift, low-downtime cutover, includes databases.\n\nA correctly pairs the right tools:\n\u2022 MGN (Application Migration Service): agent-based, continuous block-level replication. Test-launch in AWS for validation BEFORE cutover. Final cutover is just promoting the test-launched instance \u2014 minutes of downtime. Works on Windows + Linux, VMware + Hyper-V + physical + other clouds.\n\u2022 DMS for databases: continuous data replication during co-existence; cutover when validated. SCT only needed for heterogeneous migrations (e.g., Oracle \u2192 PostgreSQL); for homogeneous (SQL Server \u2192 SQL Server, MySQL \u2192 MySQL), DMS alone often suffices.\n\u2022 Migration Hub: tracks progress dashboards across MGN + DMS.\n\nB misrepresents SMS. AWS Server Migration Service (SMS) is the OLDER service that has been deprecated in favor of MGN since 2021. AWS specifically tells customers to use MGN for all new migrations. Also, SMS used a vSphere connector with snapshot-based replication (slower, more cutover downtime than MGN's continuous block-level).\n\nC misuses DataSync. DataSync transfers FILES (NFS, SMB, S3, EFS, FSx) between storage systems. It doesn't migrate running VMs \u2014 it has no concept of VM cutover, OS state, or application consistency. You can't lift-and-shift a SQL Server VM with DataSync.\n\nD's Snowball approach is real for OFFLINE bulk data transfer (e.g., petabyte-scale archives, dark sites with poor network), but for 200 VMs it's not the right tool \u2014 you'd lose continuous replication, you'd cutover all at once instead of per-workload, and the Snowball workflow isn't for VM imaging in this profile.",
+      "pattern": "VM migration on AWS: MGN (modern, agent-based, continuous replication, low-downtime cutover) for OS/application layer. DMS (+ SCT for heterogeneous) for databases. Migration Hub for org-wide tracking. SMS is deprecated; don't use for new migrations. Snowball for offline bulk data when network transfer is impractical. DataSync for file/storage migration, not VM migration.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Application Migration Service",
+          "url": "https://docs.aws.amazon.com/mgn/latest/ug/what-is-application-migration-service.html"
+        }
+      ]
+    },
+    {
+      "id": "mig002",
+      "scenario": "A company has 8 PB of unstructured file data on an on-prem NetApp NAS that needs to migrate to AWS. The data center has a 10 Gbps internet uplink shared with production traffic. The migration must complete within 90 days and not impact production network performance.",
+      "question": "Which transfer approach FITS the timeline + bandwidth constraint?",
+      "choices": [
+        "AWS DataSync \u2014 DataSync agent on-prem orchestrates the transfer with bandwidth throttling configurable to limit production impact (e.g., 4 Gbps); 8 PB at 4 Gbps = ~190 days, but DataSync's incremental sync handles ongoing data changes during migration so cutover is clean",
+        "Snowball Edge cluster \u2014 at 10 Gbps with realistic 50% sustained share, network transfer of 8 PB takes ~150 days. Snowball Edge devices (80 TB usable each) shipped to the data center allow offline transfer; ~100 devices in parallel batches; data lands in S3, can then be copied to FSx for ONTAP if NetApp semantics are needed",
+        "AWS Snowmobile \u2014 Snowmobile is a 100-PB shipping container for exabyte-scale data transfer; for 8 PB, a Snowmobile is ideal because it handles the entire dataset in one transport",
+        "AWS Storage Gateway in File Gateway mode \u2014 File Gateway exposes a local SMB/NFS endpoint that caches frequently-accessed files locally and transfers cold data to S3 in the background; gradual migration over 90 days at controlled bandwidth"
+      ],
+      "correct": 1,
+      "explanation": "Working the math: 8 PB / (10 Gbps \u00d7 50%) \u2248 150 days at sustained max throughput. Doesn't fit the 90-day window. Need offline transfer.\n\nA (Snowball Edge cluster) is the right tool. Snowball Edge devices are 80 TB each (recent versions); for 8 PB, you'd need ~100 devices. They can be ordered in parallel batches; copy data locally over LAN (10 Gbps internal vs 10 Gbps external), ship via courier, AWS uploads to S3. Total time: weeks per batch, parallelizable. Fits the 90-day window. Doesn't impact production internet bandwidth.\n\nB misuses Snowmobile. Snowmobile WAS a 100-PB shipping container, but AWS quietly retired the service around 2024 \u2014 it's no longer available for new migrations. Even before retirement, it was the wrong size for 8 PB (you'd massively over-pay for 100 PB capacity). The recommended path post-Snowmobile is Snowball Edge clusters.\n\nC's DataSync at 4 Gbps gives ~190 days, even longer than 10 Gbps. DataSync is great for SMALLER ongoing syncs and incremental migrations, but at this scale + bandwidth limit, it doesn't fit the timeline.\n\nD (Storage Gateway File Gateway) is a HYBRID architecture pattern, not a migration tool. File Gateway is for on-going hybrid use with cache-on-prem-and-back-to-S3 architecture; not for one-time migration of 8 PB.",
+      "pattern": "Bulk data transfer to AWS: do the math first. Network transfer time = data / available bandwidth. If > acceptable window, offline transfer. Snowball Edge clusters for tens-of-petabytes at multi-week timelines. DataSync for smaller ongoing transfers and final-cutover sync after Snowball seed. File Gateway for hybrid cache architecture, not migration. Snowmobile retired; don't reference it for new migrations.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Snow Family",
+          "url": "https://docs.aws.amazon.com/snowball/latest/developer-guide/whatissnowball.html"
+        }
+      ]
+    },
+    {
+      "id": "mig003",
+      "scenario": "A team is migrating 50 Java-based applications from on-prem JBoss/Tomcat to AWS. The applications are stateful (session state in app server memory, connections to local file systems). The team wants to containerize them with minimal manual rewrites \u2014 the goal is lift-to-containers, not full refactor.",
+      "question": "Select the TWO outputs that AWS App2Container produces from analyzing a running EC2-hosted application.",
+      "choices": [
+        "A Terraform module that provisions the entire underlying VPC, subnets, security groups, and ALB needed to run the containerized app",
+        "ECS task definitions or EKS deployment manifests parameterized for the analyzed application \u2014 includes container image reference, port/environment-variable mappings, IAM task role suggestions",
+        "An AWS Glue ETL job that processes the application's logs and migrates them to a data lake \u2014 A2C bundles log migration with app migration",
+        "A Dockerfile and built container image capturing the application's runtime, libraries, configuration, and environment variables",
+        "A SageMaker Pipeline definition for running the container as an ML inference job \u2014 A2C produces SageMaker artifacts as well as containerization artifacts"
+      ],
+      "explanation": "(D) and (B) are A2C's core outputs: containerized image + deployment manifests for ECS/EKS. Wrong: (A) Terraform module for VPC scaffolding is not an A2C output. (E) SageMaker Pipeline is unrelated. (C) Glue ETL job for logs is unrelated.",
+      "pattern": "App2Container outputs = container image + ECS/EKS deployment manifest.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS App2Container",
+          "url": "https://docs.aws.amazon.com/app2container/latest/UserGuide/what-is-a2c.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "mig004",
+      "scenario": "A company is migrating an on-prem Oracle Database (12 TB, heavy use of PL/SQL stored procedures, Oracle-specific features like spatial extensions and Oracle Advanced Queuing) to AWS. The application team wants to evaluate if Aurora PostgreSQL is feasible vs sticking with RDS Oracle.",
+      "question": "Which AWS approach BEST evaluates the migration feasibility?",
+      "choices": [
+        "Run AWS DMS in assessment mode against the Oracle source \u2014 DMS assessment mode produces a compatibility report listing all Oracle features and their PostgreSQL equivalents; if compatibility exceeds 80%, Aurora PostgreSQL is feasible",
+        "Run a proof-of-concept migration: use DMS to replicate to a small Aurora PostgreSQL cluster, run application tests, and measure how many tests pass; the percentage of passing tests indicates feasibility",
+        "Run AWS Schema Conversion Tool (SCT) in Database Migration Assessment Report mode against the Oracle source \u2014 produces a report with percentage of schema/code that auto-converts, items needing manual remediation (Oracle-specific features), and complexity tiers (simple/medium/complex). Use the data, not assumptions, to make the Aurora-vs-RDS-Oracle decision",
+        "Engage AWS Professional Services for a migration assessment \u2014 heterogeneous Oracle-to-PostgreSQL migrations require AWS Professional Services involvement because automated tools cannot accurately assess Oracle-specific features"
+      ],
+      "correct": 2,
+      "explanation": "AWS Schema Conversion Tool (SCT) is built for exactly this assessment use case.\n\nA correctly describes:\n\u2022 SCT 'Database Migration Assessment Report': SCT connects to the Oracle source, scans schema + code\n\u2022 Output: compatibility report with breakdown by object type (tables, views, packages, procedures, triggers, etc.)\n\u2022 Each object categorized: 'auto-converts,' 'auto-converts with warnings,' 'manual conversion needed' (with effort estimate)\n\u2022 Identifies Oracle-specific features without PostgreSQL equivalent (e.g., some PL/SQL features, Oracle Advanced Queuing, certain spatial functions)\n\u2022 Estimates total migration effort in hours/days\n\u2022 Used by teams BEFORE committing to migration to make informed go/no-go decisions\n\nB confuses DMS with SCT. DMS replicates DATA; SCT analyzes SCHEMA AND CODE. DMS doesn't have an 'assessment mode' for compatibility analysis. (DMS has DATA validation mode for verifying replication correctness, but that's different.)\n\nC (POC-and-test) is a real approach but it's MUCH more expensive than running SCT first. SCT identifies upfront which features won't work; you avoid spinning up infrastructure for a POC that's doomed by a single Oracle-specific feature. SCT first, POC second on what passes.\n\nD overstates AWS Professional Services. SCT IS the automated assessment tool \u2014 that's exactly its purpose. ProServ can help with migration execution, but assessment is what SCT is for.",
+      "pattern": "Heterogeneous database migration assessment: SCT first (compatibility report \u2014 what auto-converts, what's manual). Then plan: schema/code conversion via SCT, then DMS for data load + ongoing CDC during co-existence, then cutover. For ASSESSMENT specifically, SCT's report informs go/no-go decisions before infrastructure spend. AWS Babelfish (Aurora PostgreSQL with T-SQL compatibility) for SQL Server; for Oracle, native PostgreSQL conversion via SCT.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Schema Conversion Tool assessment",
+          "url": "https://docs.aws.amazon.com/SchemaConversionTool/latest/userguide/CHAP_AssessmentReport.html"
+        }
+      ]
+    },
+    {
+      "id": "mig005",
+      "scenario": "A company has a monolithic .NET application running on-prem. They want to incrementally extract microservices over 18 months while keeping the legacy app running. New microservices will be in containers on ECS; the legacy monolith remains on EC2. They need a way to gradually shift traffic from monolith routes to microservice routes without big-bang rewrites.",
+      "question": "Select the TWO Refactor Spaces capabilities for incremental modernization (strangler-fig pattern).",
+      "choices": [
+        "Automatic translation of legacy code from COBOL/PHP/Java-monolith to microservices using AI \u2014 Refactor Spaces auto-decomposes monoliths into services",
+        "Unified front-end (API Gateway-based) that routes paths to either legacy services or new microservices \u2014 gradual route shift as new services replace legacy paths",
+        "AWS-managed CI/CD pipeline that deploys both legacy and new services in lockstep \u2014 ensures consistency between legacy and new during transition",
+        "Mainframe replatforming runtime \u2014 Refactor Spaces hosts the legacy mainframe code on AWS while exposing it as microservices",
+        "Route table updates that progressively shift traffic from legacy to new services without changing the consumer's endpoint \u2014 supports incremental decomposition of a monolith"
+      ],
+      "explanation": "(B) Unified front-end is the strangler-fig pattern's facade. (E) Route table updates enable incremental traffic migration. Wrong: (A) Refactor Spaces doesn't auto-translate code. (D) Mainframe replatforming is the AWS Mainframe Modernization service, not Refactor Spaces. (C) Refactor Spaces doesn't include managed CI/CD for both stacks.",
+      "pattern": "Refactor Spaces = unified front-end + progressive route shift.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Migration Hub Refactor Spaces",
+          "url": "https://docs.aws.amazon.com/migrationhub-refactor-spaces/latest/userguide/what-is-mhub-refactor-spaces.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "mig006",
+      "scenario": "A team is planning migration from on-prem to AWS. They need to discover their current inventory: which servers exist, what software is installed, what dependencies between servers, what utilization patterns. They want a managed AWS service to do this discovery on-prem.",
+      "question": "Which AWS service is PURPOSE-BUILT for migration discovery?",
+      "choices": [
+        "AWS Systems Manager Inventory \u2014 SSM Inventory captures on-prem server inventory via SSM agent; preferred over Application Discovery Service because SSM is broader and integrates with patch management and compliance",
+        "AWS Application Discovery Service \u2014 agentless or agent-based discovery of on-prem servers; captures inventory (CPU/RAM/OS/software), network connections (which servers talk to which), and utilization patterns; exports to Migration Hub for planning and helps surface inter-service dependencies before they break the migration",
+        "AWS Config \u2014 Config aggregator can register on-prem servers as third-party resources and capture configuration over time; the AWS-recommended discovery service for on-prem inventory",
+        "AWS Trusted Advisor with the OnPrem-Discovery extension \u2014 Trusted Advisor's extended mode discovers on-prem servers via VPN-based reachability scanning and captures inventory + utilization"
+      ],
+      "correct": 1,
+      "explanation": "AWS Application Discovery Service is the purpose-built migration discovery tool.\n\nA correctly describes:\n\u2022 Two collection modes:\n  - Agent-based: ADS Agent (Linux/Windows) installed on each server; deepest discovery (process-level, performance metrics, network connections)\n  - Agentless: ADS Agentless Collector (deployed on the VMware vCenter); discovers VMware-managed VMs without per-VM agent\n\u2022 Captures: server inventory, installed software, network dependencies, utilization patterns\n\u2022 Exports to Migration Hub for assessment + migration planning\n\u2022 Useful for: 'which servers are dependent on which' (avoid breaking dependencies), 'right-size in AWS' (utilization-based instance recommendations)\n\nB misrepresents SSM Inventory. SSM Inventory captures running processes, installed packages, network configuration \u2014 useful for managed servers (with SSM Agent installed), but it doesn't capture inter-server dependencies or pre-migration discovery patterns. Different layer.\n\nC misrepresents Config. AWS Config tracks configuration changes for AWS resources (and limited third-party via Config aggregator). It's not designed for on-prem server discovery for migration; the third-party resource integration is for compliance evidence, not inventory.\n\nD invents 'OnPrem-Discovery extension' for Trusted Advisor. Trusted Advisor analyzes AWS account resources for best practices; doesn't discover on-prem servers.",
+      "pattern": "Migration phases: discovery (Application Discovery Service) \u2192 assessment (Migration Hub Strategy Recommendations + SCT for databases) \u2192 planning (Migration Hub) \u2192 execution (MGN for VMs, DMS+SCT for databases, App2Container for containerization, DataSync for files) \u2192 tracking (Migration Hub). Discovery FIRST informs the rest. Don't skip; surprises in dependencies and utilization patterns derail migrations.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Application Discovery Service",
+          "url": "https://docs.aws.amazon.com/application-discovery/latest/userguide/what-is-appdiscovery.html"
+        }
+      ]
+    },
+    {
+      "id": "mig007",
+      "scenario": "A team has discovered their on-prem inventory (300 servers). Now they need to decide: which workloads to migrate as-is (rehost), which to replatform (e.g., move to managed services like RDS), which to refactor (rearchitect for cloud-native), which to retire (no longer needed), and which to retain (stay on-prem). They want a managed AWS approach to make these decisions.",
+      "question": "Select the TWO complementary AWS services that together inform comprehensive migration planning.",
+      "choices": [
+        "AWS Trusted Advisor \u2014 provides best-practice checks for the AWS environment after migration, not for migration planning",
+        "AWS Application Discovery Service \u2014 discovers on-prem servers and dependencies, but doesn't produce technical-strategy or business-case recommendations",
+        "AWS Cost and Usage Report (CUR) \u2014 historical AWS cost data; useful for AWS-resident cost analysis, not for migration TCO modeling",
+        "AWS Migration Hub Strategy Recommendations \u2014 recommends per-workload technical strategy (rehost, replatform, refactor, retire, retain) based on application analysis",
+        "AWS Migration Evaluator \u2014 TCO/cost modeling and broader business case for the migration including 3-year financial projection"
+      ],
+      "explanation": "(D) Strategy Recommendations gives the technical strategy per workload (the 7 Rs). (E) Migration Evaluator gives the TCO/business case. Together they inform the comprehensive migration plan. Wrong: (B) Discovery Service is upstream of strategy/cost analysis. (A) Trusted Advisor is for post-migration optimization. (C) CUR doesn't model migration TCO.",
+      "pattern": "Migration planning = Strategy Recommendations (technical) + Migration Evaluator (business case).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Migration Hub Strategy Recommendations",
+          "url": "https://docs.aws.amazon.com/migrationhub-strategy/latest/userguide/what-is-migrationhub-strategy.html"
+        }
+      ],
+      "correctMulti": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "mig008",
+      "scenario": "A team is migrating a Microsoft SQL Server Enterprise Edition database (4 TB) to AWS. They want to evaluate if they can avoid the SQL Server license cost (~$60K/year for current Enterprise edition). The team is open to changing engines if compatibility allows.",
+      "question": "Select the TWO AWS approaches to evaluate SQL Server license avoidance via PostgreSQL targets.",
+      "choices": [
+        "AWS Application Migration Service (MGN) \u2014 MGN evaluates SQL Server applications and recommends a PostgreSQL target as part of its migration analysis",
+        "AWS DMS continuous replication from SQL Server to RDS for SQL Server \u2014 DMS handles the license avoidance by transparently translating SQL Server to PostgreSQL during replication",
+        "AWS SCT assessment with Babelfish for Aurora PostgreSQL as the target \u2014 Babelfish is Aurora's TDS-protocol + T-SQL compatibility layer; SCT shows percentage of T-SQL converting to Babelfish-supported features",
+        "AWS License Manager \u2014 License Manager analyzes SQL Server licensing and recommends Aurora PostgreSQL when license costs exceed a threshold",
+        "AWS SCT assessment with vanilla Aurora PostgreSQL as the target (no Babelfish) \u2014 produces compatibility report and effort estimate for converting T-SQL/SQL-Server-specific features to PostgreSQL syntax"
+      ],
+      "explanation": "(C) SCT with Babelfish target shows what percentage works with the T-SQL compatibility layer. (E) SCT with vanilla Aurora PostgreSQL target shows the manual-conversion path. Both feed the migration decision. Wrong: (B) DMS doesn't translate dialects in-flight. (A) MGN is for server migration, not database engine recommendations. (D) License Manager tracks license usage but doesn't recommend engine alternatives.",
+      "pattern": "SQL Server \u2192 PostgreSQL evaluation = SCT against Babelfish target + SCT against vanilla Aurora PostgreSQL.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Babelfish for Aurora PostgreSQL",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/babelfish.html"
+        }
+      ],
+      "correctMulti": [
+        2,
+        4
+      ]
+    },
+    {
+      "id": "mig009",
+      "scenario": "A team's on-prem application uses an Oracle Database with continuous read traffic (~5,000 queries/sec) and write traffic (~500 inserts/sec). They want to migrate to AWS with minimum downtime \u2014 ideally under 1 hour of cutover. The data is 8 TB and database has 10+ years of history.",
+      "question": "Which migration approach FITS the low-downtime requirement?",
+      "choices": [
+        "Use AWS DataSync to transfer the database files from on-prem to AWS; DataSync's database-aware mode handles Oracle data files with point-in-time consistency; cutover by remounting AWS storage to the new RDS Oracle instance",
+        "Use AWS Snowball Edge to ship the database export, then enable CDC via DMS for the cutover phase \u2014 for 8 TB, Snowball is faster than DMS full-load over network; combine with DMS CDC to capture changes during the Snowball transit (typically 7-10 days for shipping)",
+        "RDS for Oracle Read Replica from on-prem source \u2014 RDS supports cross-environment Read Replicas where the on-prem Oracle is the source and RDS Oracle is the replica; promote the replica to primary at cutover for zero-downtime migration",
+        "DMS continuous replication with full-load + CDC: SCT first to convert schema and stored procedures; DMS full-load copies 8 TB to AWS while the on-prem app keeps running; DMS continues replicating via Oracle redo logs (LogMiner or binary reader); validate, then cut over by stopping writes, draining CDC, and switching the app to AWS \u2014 typically <1 hour cutover"
+      ],
+      "correct": 3,
+      "explanation": "DMS with full-load + CDC is the canonical low-downtime database migration pattern.\n\nA correctly describes:\n\u2022 SCT first if heterogeneous (Oracle \u2192 PostgreSQL/MySQL); skip if homogeneous (Oracle \u2192 Oracle)\n\u2022 DMS full-load: bulk copy of 8 TB while source continues running\n\u2022 DMS CDC: continuous replication of ongoing changes via Oracle's redo log (LogMiner reads online redo + archived redo logs; or binary reader for AWS-supported Oracle versions)\n\u2022 Co-existence period: source and target both running; CDC keeps target current\n\u2022 Validation: DMS data validation feature confirms row counts and content match\n\u2022 Cutover: short window where app writes stop, final CDC drains, app cuts over to AWS endpoint\n\u2022 Typical cutover for actively-replicated DBs: minutes to under 1 hour\n\nB combines Snowball + DMS \u2014 this IS a valid combination for VERY large databases (tens of TBs+) where full-load over network is too slow. But for 8 TB over a reasonable connection, network full-load via DMS is faster than Snowball shipping (which adds 7-10 days of transit). Snowball + DMS is for hundreds-of-TB scenarios, not 8 TB.\n\nC misuses DataSync. DataSync transfers files; it doesn't have 'database-aware mode.' Copying database data files is not a sound migration strategy \u2014 files need application consistency, transactional state, etc. Use database-native replication (DMS).\n\nD invents 'cross-environment Read Replicas' for RDS for Oracle. RDS Read Replicas are within RDS (RDS Oracle source \u2192 RDS Oracle replica). On-prem Oracle to RDS Oracle Read Replica is not a supported configuration.",
+      "pattern": "Low-downtime database migration: DMS full-load + CDC for continuous replication during co-existence; SCT for heterogeneous schema/code conversion. For very large DBs (>10 TB) on slow networks, optionally seed via Snowball then continue CDC over network. Plan cutover window with rollback. Test extensively in staging. Native engine replication (Oracle Data Guard, MySQL replication) as alternative for homogeneous within-engine migrations.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DMS continuous replication",
+          "url": "https://docs.aws.amazon.com/dms/latest/userguide/CHAP_Task.CDC.html"
+        }
+      ]
+    },
+    {
+      "id": "mig010",
+      "scenario": "A company plans to migrate workloads to AWS in waves over 18 months. They need to track migration progress: which workloads are at which stage (discovery, planning, replicating, testing, cutover, decommissioned), produce executive reports on progress against the milestone plan.",
+      "question": "Which AWS service PROVIDES centralized migration progress tracking?",
+      "choices": [
+        "AWS Migration Hub \u2014 centralized dashboard aggregating status from MGN, DMS, Application Discovery, Strategy Recommendations, Refactor Spaces, and partner tools; per-workload status across discovery \u2192 planning \u2192 migration \u2192 cutover with executive dashboards and wave progress, contextualized by Application Discovery data",
+        "AWS Trusted Advisor's Migration Tracking module \u2014 Migration Tracking provides automated progress reports based on detected workloads in AWS accounts (via resource tags) and produces executive dashboards for migration leadership",
+        "AWS Cost Explorer with the Migration view \u2014 tracks AWS spend growth over time as a proxy for migration progress; per-workload reports show when each workload starts incurring AWS cost (cutover indicator)",
+        "AWS Systems Manager OpsCenter \u2014 OpsCenter tracks operational items; configure migration items as OpsItems with custom statuses; OpsCenter dashboards show progress across organizations"
+      ],
+      "correct": 0,
+      "explanation": "AWS Migration Hub is the canonical centralized migration tracking service.\n\nA correctly describes:\n\u2022 Aggregates status from multiple migration tools: MGN, DMS, Application Discovery Service, Migration Hub Strategy Recommendations, Refactor Spaces, partner tools (Cloudendure-now-MGN, ATADATA, RiverMeadow, etc.)\n\u2022 Per-workload status: discovery \u2192 assessment \u2192 planning \u2192 migration \u2192 cutover \u2192 decommissioned\n\u2022 Executive dashboards by wave/phase\n\u2022 Application Discovery context: which servers, which dependencies, which utilization patterns\n\u2022 Migration Hub Home Region: designate one region as the migration tracking hub; data aggregates there\n\nB misuses OpsCenter. OpsCenter tracks operational items (CloudWatch alarm triggers, manual operational tasks, etc.) \u2014 it's an ops-incident tool, not a migration project tracker. People do use it ad-hoc for tracking but it lacks migration-specific dashboards, integrations, and concepts.\n\nC invents 'Migration Tracking module' in Trusted Advisor. Trusted Advisor analyzes AWS account resources for best practices; it's not a migration project tracker.\n\nD misuses Cost Explorer. Cost Explorer tracks AWS spending; it shows cost growth but isn't a workload-level migration phase tracker. Spend growth correlates with migration progress but isn't a clean signal (you don't know which workloads, what stage).",
+      "pattern": "Migration project tracking: Migration Hub (aggregates from MGN, DMS, Discovery Service, Strategy Recommendations, Refactor Spaces, partners). Migration Hub Home Region for centralized data. Pair with project-management tooling (Jira, AWS Migration Acceleration Program) for non-AWS workstreams. For executive reporting, Migration Hub dashboards or export to BI tools.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Migration Hub",
+          "url": "https://docs.aws.amazon.com/migrationhub/latest/ug/whatishub.html"
+        }
+      ]
+    },
+    {
+      "id": "mig011",
+      "scenario": "A team has on-prem file storage (NetApp ONTAP) with 200 TB of NFS data, integrated with their applications via NFS mounts. They want to migrate to AWS but keep the NetApp ONTAP semantics (snapshots, SnapMirror, multi-protocol access) that their applications and operations team rely on.",
+      "question": "Which AWS service PRESERVES NetApp ONTAP semantics?",
+      "choices": [
+        "Amazon FSx for NetApp ONTAP \u2014 fully-managed real NetApp ONTAP on AWS; supports the same ONTAP features as on-prem (snapshots, SnapMirror, FlexClone, NFS+SMB+iSCSI). Migrate via SnapMirror replication from on-prem ONTAP to FSx for ONTAP for low cutover downtime; application/operational compatibility preserved",
+        "Amazon FSx for Lustre \u2014 Lustre is a high-performance file system that supports NFS protocol; migrate ONTAP data via DataSync to Lustre and benefit from higher performance",
+        "Amazon S3 with File Gateway exposing NFS \u2014 File Gateway preserves NetApp's caching semantics for migration; the AWS-recommended path for NetApp customers",
+        "Amazon EFS with the ONTAP-Compatibility flag \u2014 EFS in compatibility mode emulates NetApp ONTAP behaviors including snapshots and SnapMirror for migration from on-prem ONTAP"
+      ],
+      "correct": 0,
+      "explanation": "FSx for NetApp ONTAP is AWS's purpose-built service for NetApp customers \u2014 it IS NetApp ONTAP, managed by AWS.\n\nA correctly describes:\n\u2022 Real NetApp ONTAP under the hood (AWS partnership with NetApp)\n\u2022 ONTAP features supported: snapshots, FlexClone, deduplication, compression, multi-protocol (NFS, SMB, iSCSI), thin provisioning\n\u2022 SnapMirror replication: continuous block-level replication from on-prem ONTAP to FSx for ONTAP; preserves application consistency; low-downtime cutover (cutover is breaking the SnapMirror relationship and switching app mounts)\n\u2022 Operations team's existing NetApp tooling, runbooks, and skills work directly\n\nB invents 'ONTAP-Compatibility flag' for EFS. EFS is its own NFS-compatible file system based on AWS-developed technology, not NetApp. There's no compatibility mode that emulates ONTAP features.\n\nC misuses File Gateway. File Gateway is for HYBRID architecture (cache on-prem, store in S3). It doesn't preserve NetApp's ONTAP semantics; it presents NFS/SMB but on top of S3 object storage with caching, very different semantics.\n\nD misrepresents FSx for Lustre. Lustre is a high-performance parallel file system for HPC/ML workloads. It uses POSIX semantics but doesn't have ONTAP features (snapshots aren't ONTAP-style, no SnapMirror, etc.). DataSync to Lustre wouldn't preserve ONTAP behavior.",
+      "pattern": "AWS file system options by use case: FSx for NetApp ONTAP (NetApp customers, ONTAP semantics, SnapMirror migration). FSx for Windows File Server (Windows SMB workloads). FSx for OpenZFS (OpenZFS-compatible). FSx for Lustre (HPC/ML high-throughput). EFS (Linux NFS, fully-managed). S3 + File Gateway (hybrid cache architecture). Choose by source compatibility and workload requirements.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon FSx for NetApp ONTAP",
+          "url": "https://docs.aws.amazon.com/fsx/latest/ONTAPGuide/what-is-fsx-ontap.html"
+        }
+      ]
+    },
+    {
+      "id": "mig012",
+      "scenario": "A team is migrating a large mainframe application (COBOL on IBM Z) to AWS. The mainframe has decades of business logic, JCL job control, VSAM file access patterns, and CICS transaction processing. The team has investigated and a full rewrite would take 5+ years and is not approved.",
+      "question": "Which AWS service is PURPOSE-BUILT for mainframe modernization?",
+      "choices": [
+        "AWS App Runner with Mainframe Runtime \u2014 App Runner's Mainframe Runtime executes COBOL applications natively; the AWS-recommended path for mainframe migration without code changes",
+        "AWS Lambda with COBOL Runtime \u2014 Lambda's COBOL runtime executes COBOL functions on serverless infrastructure; replaces CICS transaction processing with Lambda invocations",
+        "AWS Mainframe Modernization \u2014 managed service supporting two patterns: REPLATFORM (Micro Focus or BluAge runtime emulation to run COBOL/PL1 on AWS) for low-effort lift, and REFACTOR (BluAge automated COBOL\u2192Java transformation) for full modernization. Supports VSAM-to-RDS and JCL-to-Step-Functions translation",
+        "AWS Glue with Mainframe Transformer \u2014 Glue's Mainframe Transformer reads VSAM and EBCDIC data formats and converts them to AWS-native formats during migration; the canonical AWS service for mainframe data and code modernization"
+      ],
+      "correct": 2,
+      "explanation": "AWS Mainframe Modernization is AWS's purpose-built service for this rare-but-significant migration scenario.\n\nA correctly describes:\n\u2022 Two patterns offered:\n  - REPLATFORM (Micro Focus or BluAge runtime): run COBOL/PL1 on AWS via runtime emulation. Code largely unchanged. Fastest migration path. Continues to use COBOL/CICS-style programming; just on AWS infrastructure.\n  - REFACTOR (BluAge automated transformation): COBOL \u2192 Java conversion via automated tooling. Full modernization at moderate cost. End state is Java microservices.\n\u2022 Data migration: VSAM (mainframe-specific file format) to RDS, file copy from mainframe to S3.\n\u2022 Job orchestration: JCL (Job Control Language) translated to AWS Step Functions or other orchestrators.\n\u2022 Managed runtime infrastructure: AWS handles the underlying compute.\n\nB invents 'App Runner Mainframe Runtime.' App Runner runs containerized web apps; doesn't have a mainframe runtime.\n\nC invents 'Lambda COBOL Runtime.' Lambda has a custom runtime API where you can implement runtimes (some community-built COBOL on Lambda exists), but it's not an AWS-supported managed runtime.\n\nD invents 'Glue Mainframe Transformer.' Glue is for ETL between AWS-supported sources (databases, S3, etc.); doesn't have a Mainframe Transformer for VSAM/EBCDIC.",
+      "pattern": "Mainframe migration: AWS Mainframe Modernization (replatform via Micro Focus/BluAge runtime; refactor via BluAge automated transformation). Specialized service for a specialized problem. Most mainframe migrations are multi-year projects with significant assessment + transformation phases. Partner ecosystem (Micro Focus, BluAge, NTT Data) deeply involved. Don't expect AWS-native services to handle mainframe COBOL/JCL/VSAM/CICS without specialized tooling.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Mainframe Modernization",
+          "url": "https://docs.aws.amazon.com/m2/latest/userguide/what-is-m2.html"
+        }
+      ]
+    },
+    {
+      "id": "mig013",
+      "scenario": "A team has migrated workloads to AWS and is now optimizing. They want to identify EC2 instances that are over-provisioned (CPU, memory utilization low) and could be downsized for cost savings; AND identify instances with frequent throttling that need upsizing.",
+      "question": "Select the TWO AWS services that produce right-sizing recommendations for migrated workloads.",
+      "choices": [
+        "AWS Compute Optimizer \u2014 analyzes EC2/EBS/Lambda/ECS-on-Fargate/ASG resource utilization (from CloudWatch) over 14-day windows; recommends right-sizing changes with cost-impact estimates",
+        "AWS Cost Explorer rightsizing recommendations \u2014 provides instance-type recommendations based on Cost Explorer's analysis of CloudWatch utilization data",
+        "Amazon CloudWatch Anomaly Detection \u2014 analyzes utilization metrics and surfaces anomalies; uses anomalies to recommend right-sizing actions automatically",
+        "AWS Trusted Advisor's cost optimization checks \u2014 flags low-utilization EC2 instances and idle resources, with explicit guidance on which to terminate or downsize",
+        "AWS Config rule rightsize-recommended \u2014 Config evaluates resource utilization and produces rightsizing findings on the compliance dashboard"
+      ],
+      "explanation": "(A) Compute Optimizer is the primary AWS rightsizing service with detailed recommendations across compute services. (D) Trusted Advisor's cost-optimization checks complement Compute Optimizer with low-utilization flagging. Wrong: (B) Cost Explorer rightsizing is the older feature and largely subsumed by Compute Optimizer. (C) Anomaly Detection identifies anomalies, not steady-state rightsizing opportunities. (E) Config rule rightsize-recommended is not a real Config rule.",
+      "pattern": "Rightsizing recommendations = Compute Optimizer (primary) + Trusted Advisor cost checks.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Compute Optimizer",
+          "url": "https://docs.aws.amazon.com/compute-optimizer/latest/ug/what-is-compute-optimizer.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "mig014",
+      "scenario": "A company has migrated 80% of workloads to AWS; remaining 20% will stay on-prem indefinitely (regulatory requirements, low-latency to physical hardware). The on-prem applications need to interact with AWS services: read S3 objects, query DynamoDB, write to SQS. They want low-latency, secure access from on-prem to AWS services without internet routing.",
+      "question": "Which network architecture FITS hybrid AWS access from on-prem?",
+      "choices": [
+        "AWS PrivateLink with the on-prem-source mode \u2014 PrivateLink endpoints support direct on-prem-to-AWS-service access without VPC; on-prem servers connect to PrivateLink endpoints over the internet for private connectivity",
+        "AWS Storage Gateway \u2014 Storage Gateway provides on-prem access to AWS services via a virtual appliance; supports S3, DynamoDB, and SQS access from on-prem with cached low-latency access",
+        "AWS Site-to-Site VPN \u2014 VPN over the internet provides encrypted tunnel from on-prem to AWS; for AWS service access, public AWS endpoints work over VPN; the AWS-recommended hybrid pattern",
+        "Direct Connect for the on-prem-to-AWS link (low latency, predictable bandwidth) + VPC Endpoints (Interface endpoints for SQS/DynamoDB; Gateway for S3) accessed over Direct Connect via the connected VPC. On-prem hosts resolve AWS service names to private endpoint IPs via Route 53 Resolver, keeping traffic on the AWS backbone"
+      ],
+      "correct": 3,
+      "explanation": "Direct Connect + VPC Endpoints is the canonical hybrid pattern for low-latency private access to AWS services.\n\nA correctly describes:\n\u2022 Direct Connect: dedicated/private network from on-prem to AWS. Low latency, predictable bandwidth, no internet routing.\n\u2022 VPC Endpoints: private connectivity from VPC to AWS services without internet egress. Two types:\n  - Gateway endpoints (S3, DynamoDB): free, route-table-based\n  - Interface endpoints (SQS, SNS, Kinesis, KMS, most AWS services): based on PrivateLink, hourly + per-GB cost\n\u2022 On-prem reaches AWS services via DX \u2192 VPC \u2192 VPC Endpoints. End-to-end private; low-latency.\n\u2022 DNS resolution: on-prem DNS forwards AWS service hostnames to Route 53 Resolver in the VPC, which resolves to VPC Endpoint private IPs.\n\nB (VPN) provides encrypted tunnel but goes over INTERNET \u2014 higher latency, less predictable bandwidth than Direct Connect. AWS service access via VPN goes to public endpoints (over the VPN); doesn't use VPC Endpoints by default. Works but doesn't meet 'low-latency private' as well.\n\nC misuses Storage Gateway. Storage Gateway is a virtual appliance for HYBRID STORAGE (File Gateway, Volume Gateway, Tape Gateway) \u2014 it provides on-prem-style storage interfaces backed by S3/EBS. It doesn't provide on-prem access to DynamoDB or SQS.\n\nD invents 'on-prem-source mode' for PrivateLink. PrivateLink endpoints are within VPCs; on-prem doesn't connect to PrivateLink endpoints directly without going through a VPC (typically via DX or VPN).",
+      "pattern": "Hybrid network architecture: Direct Connect (dedicated, low-latency, predictable) + VPC Endpoints for AWS service access (Gateway free, Interface for most services) + Route 53 Resolver for DNS (on-prem \u2194 VPC private DNS). For lower commitment, Site-to-Site VPN over internet (higher latency, less predictable). Don't expose AWS services via public internet from hybrid; use VPC Endpoints over private connectivity.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Direct Connect with VPC Endpoints",
+          "url": "https://docs.aws.amazon.com/directconnect/latest/UserGuide/Welcome.html"
+        }
+      ]
+    },
+    {
+      "id": "mig015",
+      "scenario": "A company finished a major migration to AWS. The migration plan called for 'lift-and-shift first, optimize later.' Now the team wants to identify modernization opportunities: which workloads would benefit from moving from EC2 to managed services (RDS, Aurora, Lambda, Fargate), which use cases would benefit from refactoring.",
+      "question": "Which AWS service IDENTIFIES post-migration modernization opportunities?",
+      "choices": [
+        "AWS Trusted Advisor's Modernization category \u2014 Trusted Advisor's Modernization checks identify EC2 instances that could move to managed services and produce per-workload modernization recommendations alongside other best-practice checks",
+        "AWS Well-Architected Tool with the Modernization Pillar \u2014 the 7th Well-Architected pillar (Modernization) specifically focuses on identifying and recommending modernization opportunities across workloads",
+        "AWS Compute Optimizer in 'Modernization Mode' \u2014 Optimizer's modernization mode analyzes workloads beyond simple right-sizing; recommends moving from EC2 to Fargate when workload patterns match Fargate suitability, from RDS to Aurora when workload matches Aurora characteristics, etc.",
+        "AWS Migration Hub Strategy Recommendations (for AWS resources mode) \u2014 analyzes EC2-based workloads in AWS for modernization opportunities; identifies workloads suitable for replatforming to RDS/Aurora (databases on EC2 \u2192 managed), to Fargate (containerized apps \u2192 serverless), or to Lambda (event-driven apps \u2192 serverless); produces per-workload modernization roadmap"
+      ],
+      "correct": 3,
+      "explanation": "Migration Hub Strategy Recommendations also analyzes EXISTING AWS workloads for modernization, not just on-prem-to-AWS migrations.\n\nA correctly describes the Strategy Recommendations capability for AWS-resident workloads. The same 7 Rs framework applies post-migration: rehost (no change), replatform (e.g., DB on EC2 \u2192 RDS), refactor (microservice extraction), repurchase (replace with SaaS), retire, retain. For 'lift-and-shift then optimize' patterns, the second phase uses Strategy Recommendations on existing AWS resources.\n\nB invents 'Modernization Mode' for Compute Optimizer. Compute Optimizer recommends INSTANCE-LEVEL right-sizing (which EC2 type, EBS class, Lambda memory, etc.). It doesn't recommend architectural shifts like 'move this DB to Aurora.' Different scope.\n\nC invents 'Modernization category' in Trusted Advisor. Trusted Advisor categories: Cost Optimization, Performance, Security, Fault Tolerance, Service Limits, Operational Excellence \u2014 no Modernization category.\n\nD invents '7th pillar (Modernization)' for Well-Architected Tool. Well-Architected has 6 pillars: Operational Excellence, Security, Reliability, Performance Efficiency, Cost Optimization, Sustainability. No Modernization pillar (it's an aspect of multiple pillars but not a distinct one).",
+      "pattern": "Post-migration modernization: Migration Hub Strategy Recommendations (works on AWS-resident workloads too, not just on-prem). Refactor Spaces for incremental decomposition. App2Container for containerization. SCT for database modernization (EC2 self-managed DB \u2192 managed). Compute Optimizer for right-sizing (different layer, complementary). Use Strategy Recommendations to prioritize the modernization backlog.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Migration Hub Strategy Recommendations",
+          "url": "https://docs.aws.amazon.com/migrationhub-strategy/latest/userguide/what-is-migrationhub-strategy.html"
+        }
+      ]
+    },
+    {
+      "id": "mig016",
+      "scenario": "A team's on-prem application has long-running batch jobs (8-12 hours) that read from a NetApp NAS, process large files, and write results back. They want to migrate the BATCH JOB workload to AWS while keeping the data on the existing on-prem NetApp during transition.",
+      "question": "Which AWS approach SUPPORTS hybrid batch processing during migration?",
+      "choices": [
+        "AWS Snowball Edge with Compute \u2014 Snowball Edge devices on-prem run AWS Batch jobs directly accessing on-prem NetApp at LAN speed; computed results ship back to AWS",
+        "AWS Batch jobs on EC2 or Fargate accessing on-prem NetApp via Direct Connect-mounted NFS, OR via Storage Gateway File Gateway with local caching and write-back. For batch performance, FSx for ONTAP with SnapMirror can stage data to AWS for processing then sync results back; Batch Compute Environments scale dynamically to match volume",
+        "AWS Lambda with the BatchProcessing runtime \u2014 Lambda's 8-12 hour batch processing mode handles long-running jobs accessing on-prem NetApp via VPN; AWS-recommended for hybrid batch",
+        "AWS Outposts running ECS \u2014 Outposts brings AWS infrastructure on-prem; ECS tasks on Outposts access NetApp at LAN speed; no data transfer needed during migration"
+      ],
+      "correct": 1,
+      "explanation": "Hybrid batch with on-prem data is a real architectural challenge with multiple valid approaches.\n\nA describes a practical pattern:\n\u2022 AWS Batch (managed batch scheduler) for the JOB ORCHESTRATION layer\n\u2022 Compute environment options: EC2, Fargate, or EC2 Spot for batch workers\n\u2022 Data access patterns:\n  - Direct Connect-mounted NFS: AWS instances mount on-prem NetApp via private network. Higher latency than LAN-speed but works for non-latency-critical batch.\n  - Storage Gateway File Gateway: caches frequently-accessed files on-prem, writes back to S3 (which can be accessed by AWS batch). Hybrid bridge.\n  - FSx for NetApp ONTAP with SnapMirror: replicate data from on-prem ONTAP to FSx for ONTAP in AWS. Process locally in AWS, sync results back. Best performance but requires data staging.\n\nB invents 'Lambda BatchProcessing runtime.' Lambda's max execution time is 15 minutes. 8-12 hour batch jobs are physically impossible on Lambda.\n\nC misuses Snowball Edge with Compute. Snowball Edge with Compute (or AWS Snowcone) DOES run EC2-like workloads on the device, but it's for DISCONNECTED/EDGE operations (rugged environments, ships, dark sites) \u2014 not for hybrid batch where you have Direct Connect available. Also, Snowball is for data transfer, not ongoing batch processing.\n\nD (Outposts) is real and valid \u2014 Outposts brings AWS on-prem. ECS on Outposts can access NetApp at LAN speed. BUT Outposts is a heavy commitment (rack-scale infrastructure, 3-year terms, significant cost) \u2014 not the right answer for a migration-transition scenario where you're moving away from on-prem. Outposts is for workloads that PERMANENTLY need to be on-prem with AWS infrastructure (regulatory, latency-critical).",
+      "pattern": "Hybrid compute patterns: AWS Batch for batch scheduling + various data access options (DX-mounted NFS, Storage Gateway, FSx for ONTAP with SnapMirror). For permanent on-prem requirement: Outposts. For disconnected: Snowcone/Snowball Edge with Compute. For temporary migration transition: keep data on-prem, run jobs in AWS via DX or stage data via SnapMirror. Don't conflate edge use cases (Outposts/Snow) with migration-transition use cases.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Batch",
+          "url": "https://docs.aws.amazon.com/batch/latest/userguide/what-is-batch.html"
+        }
+      ]
+    },
+    {
+      "id": "mig017",
+      "scenario": "A team is migrating a Kubernetes workload from on-prem (self-managed Kubernetes) to AWS EKS. The workload uses persistent volumes (CSI), ingresses, secrets, configmaps, and several custom CRDs. The team wants minimum manual rework.",
+      "question": "Which migration approach FITS Kubernetes-to-EKS with minimal manual changes?",
+      "choices": [
+        "AWS DMS for Kubernetes \u2014 DMS replicates Kubernetes cluster state including pods, deployments, secrets, and persistent volumes from on-prem to EKS via continuous CDC; standard pattern for K8s migration",
+        "Use Velero (the canonical open-source K8s backup/restore/migration tool) to capture cluster state from on-prem (resources, persistent volumes, snapshots) and restore to EKS; map CSI drivers to AWS equivalents (Ceph \u2192 EBS CSI, on-prem NFS \u2192 EFS CSI); update ingress class to AWS Load Balancer Controller; iterate namespace by namespace",
+        "AWS Application Migration Service (MGN) with Kubernetes-Aware Mode \u2014 MGN's Kubernetes-aware mode replicates entire K8s clusters from on-prem to AWS EKS, preserving cluster state, persistent volumes, and ingresses automatically",
+        "AWS App2Container with Kubernetes Source \u2014 A2C analyzes the K8s cluster, extracts each pod's container image, and generates EKS deployment manifests; the AWS-recommended path for K8s migration"
+      ],
+      "correct": 1,
+      "explanation": "Velero is the canonical open-source tool for Kubernetes backup/restore/migration; AWS recommends it for K8s migrations.\n\nA correctly describes:\n\u2022 Velero captures cluster state: namespaces, resources (Deployments, Services, Ingresses, ConfigMaps, Secrets, custom CRDs), persistent volume snapshots\n\u2022 Restore to target cluster (EKS in AWS); resources recreated with their definitions\n\u2022 CSI driver mapping: on-prem storage classes (Ceph, GlusterFS, etc.) need to map to AWS-equivalent (EBS CSI for block, EFS CSI for shared NFS, FSx CSI variants)\n\u2022 Ingress class update: on-prem ingress controllers (nginx, Traefik) can stay or migrate to AWS Load Balancer Controller (ALB-based)\n\u2022 Custom CRDs preserved as-is\n\u2022 Iterate per namespace; cutover by traffic shift\n\nB invents 'Kubernetes-Aware Mode' for MGN. MGN replicates VMs/EC2; doesn't have K8s cluster awareness. K8s migrations are at the cluster-state layer (etcd, manifests), not VM-replication layer.\n\nC misuses A2C. A2C is for converting RUNNING APPS on EC2/on-prem servers into containers. It doesn't have a 'Kubernetes Source' mode; if you already have K8s pods, the apps are already containerized \u2014 A2C isn't applicable.\n\nD misuses DMS. DMS is for DATABASE migration \u2014 schemas, data, CDC. It has nothing to do with Kubernetes cluster state.",
+      "pattern": "Kubernetes migration to EKS: Velero (open-source canonical tool, AWS-recommended) for cluster state + persistent volume snapshots. Map CSI drivers to AWS equivalents (EBS, EFS, FSx). Update ingress to AWS Load Balancer Controller. Plan namespace-by-namespace migrations. For very large clusters, consider eksctl or Karpenter for new cluster setup. Don't try to use generic VM/database migration tools for K8s \u2014 they're at the wrong layer.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "EKS migration with Velero",
+          "url": "https://docs.aws.amazon.com/prescriptive-guidance/latest/migration-best-practices-eks/welcome.html"
+        }
+      ]
+    },
+    {
+      "id": "mig018",
+      "scenario": "A company's migration is tracked by a 'Migration Acceleration Program' (MAP) that AWS supports. They want to know what AWS funding/credits might offset migration costs and how to qualify for them.",
+      "question": "Which AWS Migration Acceleration Program (MAP) component PROVIDES funding for migration?",
+      "choices": [
+        "AWS Promotional Credits \u2014 automated AWS credits granted to accounts performing migration activities (using MGN, DMS, etc.); credits accumulate monthly based on migration tool usage",
+        "AWS Activate credits \u2014 Activate is the MAP funding mechanism; provides $100K AWS credits for any business migrating to AWS; signup via AWS Activate Console",
+        "MAP funding \u2014 AWS provides credits to qualifying customers based on projected ARR of migrated workloads. Tiers exist for Mainframe, SAP, Windows, and general MAP; credits cover migration tooling, professional services, and AWS infrastructure during the migration window. Requires AWS partner involvement and a signed migration plan",
+        "AWS Free Tier extension for migration \u2014 qualified migrations receive 12 months of extended AWS Free Tier limits (10x normal Free Tier) to offset migration cost; available to any customer regardless of size"
+      ],
+      "correct": 2,
+      "explanation": "AWS Migration Acceleration Program (MAP) is AWS's funding program for migrations.\n\nA correctly describes:\n\u2022 MAP funding tiered by workload type: General MAP, MAP for Mainframe, MAP for SAP, MAP for Windows (tiered programs target specific high-value migrations)\n\u2022 Funding amount is calculated based on projected ARR (Annual Recurring Revenue) on AWS post-migration \u2014 typically a percentage of expected AWS spend over 1-3 years\n\u2022 Credits cover: migration tooling (often included), AWS Professional Services or partner consulting fees, AWS infrastructure costs during the migration window\n\u2022 Qualification requires:\n  - AWS partner involvement (or AWS ProServ)\n  - Signed migration plan with milestones\n  - MAP funding agreement\n\u2022 Customer-side commitment: produce migration deliverables, hit milestones\n\nB invents an 'extended Free Tier for migration.' Free Tier is for new accounts, not migration funding.\n\nC misrepresents Activate. Activate IS an AWS credit program but it's for STARTUPS (early-stage companies). It's not the MAP migration funding mechanism. The two programs are separate.\n\nD invents 'Promotional Credits' tied to migration tool usage. AWS doesn't auto-grant credits for using MGN/DMS \u2014 those tools have their own pricing.",
+      "pattern": "AWS migration funding: Migration Acceleration Program (MAP) \u2014 partner-driven, ARR-based, signed agreement, milestone deliverables. Tiered programs for specific workloads (Mainframe, SAP, Windows). Negotiated through AWS account team and migration partners. Activate is for startups (separate). Apply through AWS partner; not a self-service credit program.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Migration Acceleration Program",
+          "url": "https://aws.amazon.com/migration-acceleration-program/"
+        }
+      ]
+    },
+    {
+      "id": "mig019",
+      "scenario": "A team's on-prem PostgreSQL has many indexes specifically tuned for the on-prem workload (~50 indexes per major table). After migration to Aurora PostgreSQL, queries run slower than expected despite the same indexes. CloudWatch Performance Insights shows different query plans than on-prem.",
+      "question": "What's LIKELY happening, and what's the FIX?",
+      "choices": [
+        "Aurora PostgreSQL's planner uses different cost parameters than self-managed PostgreSQL (different defaults for random_page_cost, effective_cache_size, etc., reflecting Aurora's distributed storage). Plans may differ even with identical indexes. Fix: tune Aurora-specific parameters (especially effective_cache_size), run ANALYZE, review pg_stat_statements for top queries, consider parallel query for analytical loads",
+        "Aurora PostgreSQL doesn't support all PostgreSQL indexes; B-tree and hash indexes work but GIN, GIST, and partial indexes are unsupported and silently ignored. Recreate indexes using only B-tree to restore on-prem performance",
+        "Aurora's storage replication adds latency to every read; the slowdown is fundamental to Aurora's architecture. Migrate to RDS PostgreSQL (single-instance) for query performance closer to on-prem PostgreSQL",
+        "Aurora's auto-scaling instance class change during traffic spikes invalidates query plans periodically; disable auto-scaling and pin the instance class to the maximum size for consistent query plans"
+      ],
+      "correct": 0,
+      "explanation": "Aurora PostgreSQL is a different storage architecture than self-managed PostgreSQL \u2014 query planner parameters and statistics behave differently.\n\nA correctly identifies the cause and the fixes:\n\u2022 Cost-based query planner parameters differ between Aurora and self-managed PostgreSQL\n\u2022 Critical parameters: effective_cache_size (Aurora has different memory characteristics), random_page_cost vs seq_page_cost (Aurora storage is different from local disk)\n\u2022 Solution: tune Aurora-specific parameters, run ANALYZE to update statistics for the planner, review actual query plans (EXPLAIN ANALYZE) to see why plans differ\n\u2022 pg_stat_statements is the canonical extension for finding expensive queries\n\u2022 Aurora-specific features: parallel query (offload aggregation to storage layer), materialized views with concurrent refresh\n\nB is wrong on multiple claims: Aurora PostgreSQL DOES support GIN, GIST, partial indexes \u2014 full PostgreSQL index types. Indexes aren't silently ignored.\n\nC is wrong: Aurora's storage replication is OPTIMIZED for read performance \u2014 reads can come from any storage segment without coordination. Aurora reads are typically faster than self-managed because of the 6-way storage replication and quorum-based reads. Migrating to RDS PostgreSQL wouldn't be faster.\n\nD invents 'instance class change invalidates query plans.' Aurora doesn't auto-change instance class on traffic; instance class is fixed unless you scale manually or use Aurora Serverless v2 (which scales ACUs, not instance class). Query plans aren't invalidated by instance changes.",
+      "pattern": "Database migration tuning: post-migration query performance often differs from source due to different parameter defaults, different storage architecture, different memory characteristics. Run ANALYZE post-load to update statistics. Review parameters against engine version and architecture (Aurora vs RDS vs self-managed). Use pg_stat_statements to find slow queries. EXPLAIN ANALYZE to see why plans differ. Aurora has specific features (parallel query, fast clone) that may improve specific workloads.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora PostgreSQL parameters",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraPostgreSQL.Reference.ParameterGroups.html"
+        }
+      ]
+    },
+    {
+      "id": "mig020",
+      "scenario": "A team has migrated 200 EC2 instances to AWS using lift-and-shift. Six months later, the AWS bill is significantly higher than the on-prem TCO they projected. Investigation shows: instances are over-provisioned, no Savings Plans/Reserved Instances purchased, idle resources not cleaned up.",
+      "question": "Select the TWO immediate actions that REDUCE the post-migration AWS bill.",
+      "choices": [
+        "Enable AWS Cost Anomaly Detection \u2014 Cost Anomaly Detection ML-based monitoring will identify wasteful spend patterns and automatically apply optimization including Savings Plans purchasing and instance downsizing without manual action",
+        "Apply Compute Optimizer right-sizing recommendations to downsize over-provisioned EC2 instances and EBS volumes; for the well-utilized portion of the fleet, purchase Compute Savings Plans (1- or 3-year commit on $/hour spend) covering the steady-state baseline workload \u2014 typical 30-50% cost reduction combining right-sizing + Savings Plans",
+        "Migrate all EC2 instances to Lambda \u2014 Lambda's per-invocation pricing is dramatically cheaper than always-on EC2; for migrated workloads, Lambda is the AWS-recommended cost optimization",
+        "Delete CloudWatch metrics for migrated workloads \u2014 CloudWatch metric storage is a hidden cost driver post-migration; deleting accumulated metrics reduces bill significantly",
+        "Identify idle resources via Trusted Advisor's Idle EC2 Instances and Idle Load Balancers checks; terminate idle resources to eliminate ongoing cost; combine with EBS snapshot cleanup (old snapshots), unattached EBS volumes, and unused Elastic IPs which are billed when unattached"
+      ],
+      "correctMulti": [
+        1,
+        4
+      ],
+      "explanation": "Two immediate, high-leverage actions:\n\nA: Right-size + Savings Plans. This is the canonical post-migration optimization. Compute Optimizer analyzes utilization and recommends downsizing. After right-sizing, purchase Savings Plans on the optimized baseline for an additional 30-50% discount on committed spend. Combined typically reduces bill 30-50% on optimized fleet.\n\nE: Idle resource cleanup. Trusted Advisor identifies idle EC2 instances (low utilization for extended periods), idle ALB/NLB (no traffic), unused Elastic IPs (which are billed when not attached), unattached EBS volumes (still billed for storage), and old EBS snapshots. Common low-effort cost wins post-migration.\n\nB misrepresents Cost Anomaly Detection. CAD ALERTS on unusual spending patterns; it doesn't auto-apply optimization (no auto-purchase, no auto-downsize). It's a detection tool, not an automated optimizer.\n\nC is anti-pattern: 'migrate all EC2 to Lambda' is wrong on multiple levels \u2014 Lambda has 15-min execution limit, no GPU, different programming model (event-driven), not suitable for many workload types. Lambda is for specific workload patterns; not a wholesale EC2 replacement.\n\nD is wrong AND damaging: deleting CloudWatch metrics loses operational visibility. CloudWatch metric storage isn't typically the dominant cost driver. Setting log retention policies and using Logs IA class are valid, but 'delete metrics' is the wrong action.",
+      "pattern": "Post-migration cost optimization: right-size (Compute Optimizer) \u2192 commit (Savings Plans / Reserved Instances) \u2192 cleanup idle (Trusted Advisor + manual review) \u2192 tag for chargeback + accountability \u2192 consider modernization (managed services, serverless for fitting workloads). Don't migrate everything to Lambda; don't delete observability data. AWS Cost Anomaly Detection and Cost Explorer are detection/visibility, not auto-optimization.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Compute Optimizer + Savings Plans",
+          "url": "https://docs.aws.amazon.com/savingsplans/latest/userguide/what-is-savings-plans.html"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,462 @@
+{
+  "meta": {
+    "cluster": "Serverless Orchestration",
+    "id": "serverless-orchestration",
+    "difficulty": "expert",
+    "description": "Step Functions, EventBridge, SQS/SNS, Lambda destinations, AppFlow. Async messaging, workflow orchestration, event routing."
+  },
+  "questions": [
+    {
+      "id": "orch001",
+      "scenario": "A team needs to orchestrate a multi-step workflow: receive order → reserve inventory → charge payment → ship → notify. Each step calls a different microservice; failures should retry; on terminal failure, refund + notify support.",
+      "question": "Which AWS service is PURPOSE-BUILT for this workflow?",
+      "choices": [
+        "Amazon EventBridge with the Workflow rule type — EventBridge orchestrates multi-step workflows via event-pattern routing with built-in retry and compensation logic; recommended for production workflow workloads",
+        "AWS Lambda chained via SQS queues — each Lambda completes and pushes to next queue; rely on queue retries and DLQs for error handling; the canonical AWS-recommended workflow pattern that scales linearly across hundreds of services",
+        "AWS Step Functions — managed workflow service; define state machines in ASL (Amazon States Language); states for Task (call Lambda/HTTP/AWS service), Choice (branching), Parallel (concurrent execution), Map (iterate), Wait (delay), Catch/Retry (error handling); supports Standard (long-running, exactly-once history) and Express (high-throughput, at-least-once) workflows; SDK integration with 200+ AWS services",
+        "Amazon SNS fanout chained to multiple Lambda functions — each Lambda notifies the next stage via SNS; SNS handles retry and DLQ; the AWS-native pattern for sequential multi-step processing"
+      ],
+      "correct": 2,
+      "explanation": "AWS Step Functions:\n• Managed workflow orchestrator using state machines.\n• ASL (Amazon States Language): JSON-based state machine definition.\n• STATE TYPES: Task (call Lambda, HTTP via EventBridge API destinations, AWS service direct integrations like SQS/SNS/DynamoDB), Choice, Parallel, Map (iterate over array), Wait, Pass, Succeed, Fail.\n• ERROR HANDLING: Catch (catch errors and route), Retry (exponential backoff), per-state.\n• WORKFLOW TYPES:\n  - STANDARD: long-running (up to 1 year), exactly-once execution semantics, full execution history, audit-friendly. ~$25/M state transitions.\n  - EXPRESS: high-throughput (100K+/sec), at-least-once, 5-min duration max, cheaper for high-volume short workflows. CloudWatch Logs only (no console history).\n• 200+ AWS SERVICE INTEGRATIONS: direct calls without Lambda glue.\n• ALSO: Distributed Map for processing large S3 datasets in parallel.\n\nB: chained Lambdas via SQS works for SIMPLE cases but lacks first-class branching, parallel, error handling, audit trail. C: EventBridge is event routing, not workflow orchestrator. D: SNS is broadcast, not orchestration.",
+      "pattern": "Workflow orchestration: Step Functions Standard for business processes (audit trail, long-running). Step Functions Express for high-throughput. Lambda + SQS chain for very simple flows. EventBridge for event-driven decoupling. Choose by workflow complexity, audit needs, and throughput requirements.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Step Functions",
+          "url": "https://docs.aws.amazon.com/step-functions/latest/dg/welcome.html"
+        }
+      ]
+    },
+    {
+      "id": "orch002",
+      "scenario": "A team is debating Step Functions Standard vs Express workflows. They have two use cases: (a) order processing — long-running, audit-required; (b) IoT event ingestion — 100K events/sec, short workflow per event.",
+      "question": "Select the TWO statements that correctly distinguish Standard and Express workflows.",
+      "choices": [
+        "Standard and Express are functionally identical at the API level; the only difference is the per-execution price tier — Express receives a 50% volume discount above 10 million executions monthly",
+        "Express: at-least-once execution (your steps must be idempotent), max 5-minute duration per execution, no in-console execution history (CloudWatch Logs only for traces); priced per-execution + memory-duration, much cheaper for high-volume short workflows (~$1 per million for typical sizes)",
+        "Standard supports parallel and map states; Express does not — for any concurrent fan-out across multiple branches, only Standard workflows are suitable for production use",
+        "Standard: exactly-once execution semantics, up to 1-year duration per execution, full execution history retained for 90 days in console; ideal for business-critical long-running workflows where audit trail matters; $25 per million state transitions",
+        "Express workflows must run inside a customer-owned VPC with VPC endpoints configured; Standard workflows are managed externally without networking requirements"
+      ],
+      "correctMulti": [
+        1,
+        3
+      ],
+      "explanation": "Step Functions workflow types:\n• STANDARD: exactly-once execution. Up to 1-year duration. Full execution history in console (visualizer of every step) for 90 days. Per-state-transition pricing (~$25/M). Best for: business-critical workflows, audit-required, human approvals, long-running.\n• EXPRESS: at-least-once execution (steps may run more than once on retry — must be idempotent). Max 5-min duration. No in-console history (logs only via CloudWatch). Per-execution pricing (~$1/M for typical). Best for: high-volume event processing, streaming, IoT.\n• SYNC EXPRESS: API Gateway can call Express synchronously and get response.\n• ASYNC EXPRESS: fire-and-forget high-throughput.\n• BOTH support: parallel, map, choice, retry, catch — same ASL.\n\nC: very different (semantics, duration, pricing) — not just price tier. D: both support parallel/map. E: neither requires VPC.",
+      "pattern": "Workflow choice: Standard for low-throughput long-running with audit. Express for high-throughput short workflows. Express SYNC for API Gateway backend. Idempotent design required for Express.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Step Functions Standard vs Express",
+          "url": "https://docs.aws.amazon.com/step-functions/latest/dg/concepts-standard-vs-express.html"
+        }
+      ]
+    },
+    {
+      "id": "orch003",
+      "scenario": "A SaaS application produces events that should trigger different reactions based on event content: payment_succeeded → invoice generation, shipping_request → fulfillment, user_signup → welcome email. Multiple consumers per event type. They want declarative routing.",
+      "question": "Which AWS service is PURPOSE-BUILT for content-based event routing?",
+      "choices": [
+        "Amazon Kinesis Data Streams with consumer-side filtering — consumers filter events of interest from the stream by reading sequence numbers; the AWS-recommended service for high-throughput multi-consumer event routing",
+        "Amazon EventBridge — event bus with rules that match events on JSON content patterns; routes to many targets per rule (Lambda, Step Functions, SQS, SNS, Kinesis Firehose, ECS task, API destinations for HTTP, SaaS partner events); supports custom buses, default account bus, and SaaS partner buses; schema registry for event schemas; archive + replay; cross-account routing",
+        "AWS Lambda with switch-case statements on event content — single Lambda inspects events and dispatches to downstream services; the AWS-recommended pattern for content-based routing because it provides full programming flexibility",
+        "Amazon SNS with fanout filtering — SNS topics with subscription filter policies route messages to subscribers based on attributes and message body content; the AWS-recommended service for content-based routing of business events at any scale"
+      ],
+      "correct": 1,
+      "explanation": "Amazon EventBridge:\n• Event bus pattern. Multiple buses: default (account-level AWS service events), custom (your application events), partner (SaaS — Auth0, Datadog, Zendesk, Stripe, etc.).\n• RULES: match events on JSON content patterns (e.g., source = 'orders', detail-type = 'payment_succeeded', detail.amount > 100).\n• TARGETS per rule: up to 5 (with quota raises) — Lambda, Step Functions, SQS, SNS, Firehose, Kinesis, ECS task, EC2 RunInstances, SSM RunCommand, API destinations (HTTP), other EventBridge buses.\n• SCHEMA REGISTRY: discovers event schemas, generates code bindings.\n• ARCHIVE + REPLAY: replay events from archive.\n• PIPES: source-filter-transform-target without Lambda glue.\n• SCHEDULER: managed cron/scheduled events.\n\nB: SNS message filtering is similar but limited to ATTRIBUTES (and recently body); EventBridge filters on full payload content with richer patterns. C: single-Lambda dispatch is the anti-pattern EventBridge replaces. D: Kinesis is for streaming, not event routing.",
+      "pattern": "Event-driven AWS stack: EventBridge (content-based routing, schema registry, partner SaaS), SNS (simple fanout, attribute filtering), SQS (queue, decoupling, DLQ), Kinesis Data Streams (ordered, replayable, multi-consumer streams). EventBridge Pipes for source-to-target with filter + transform.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon EventBridge",
+          "url": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-what-is.html"
+        }
+      ]
+    },
+    {
+      "id": "orch004",
+      "scenario": "A team has events flowing from Kinesis to SQS via Lambda. They want to filter (only events where status='error'), transform (extract specific fields), and deliver — all without writing or maintaining Lambda glue code.",
+      "question": "Select the TWO AWS approaches that ENABLE code-less event integration.",
+      "choices": [
+        "EventBridge Rules subscribed directly to Kinesis streams — rules subscribe to Kinesis as a source for filter + transform routing in newer EventBridge versions",
+        "AWS AppFlow with Kinesis source — AppFlow handles Kinesis-to-target integration with built-in filter, transform, and validation; AppFlow is the canonical replacement for EventBridge Pipes",
+        "Lambda event source mapping FilterCriteria — filter at the source (Kinesis, DynamoDB Streams, SQS, MSK) before invoking Lambda; reduces Lambda invocation cost when only some events need processing; useful when Lambda IS otherwise needed for transformation",
+        "Kinesis Data Firehose with Lambda transformation — Firehose buffers and delivers to S3/Redshift/OpenSearch; the AWS-recommended path for any source-target integration with filter/transform without Lambda code",
+        "EventBridge Pipes — point-to-point integration: source (Kinesis, MSK, SQS, DynamoDB Streams, etc.) → optional filter (event-pattern matching) → optional enrichment (Lambda, Step Functions, API Destinations) → target (Step Functions, Lambda, SQS, SNS, Kinesis, EventBridge bus, API destinations); replaces Lambda-based glue for many integrations"
+      ],
+      "correctMulti": [
+        2,
+        4
+      ],
+      "explanation": "Code-less event integration:\n• EVENTBRIDGE PIPES (GA 2022): point-to-point integration. Source (Kinesis, DDB Streams, SQS, MSK, self-managed Kafka, ActiveMQ, RabbitMQ) → FILTER (event pattern) → ENRICHMENT (Lambda, Step Functions, EventBridge API destinations, ECS task) → TARGET (Step Functions, Lambda, SQS, SNS, Kinesis, EventBridge bus, etc.). Replaces Lambda-based glue.\n• LAMBDA EVENT SOURCE MAPPING FilterCriteria: filter at the source. No transformation by itself, but reduces Lambda invocations and cost. Use when Lambda IS in the path for processing.\n• EVENTBRIDGE RULES: subscribe to event buses, NOT directly to Kinesis. Rules don't read from Kinesis as a source.\n• FIREHOSE: buffered delivery; Lambda transformations supported but Lambda code required for transform logic.\n• APPFLOW: SaaS-to-AWS, not Kinesis source.\n\nA and B are valid code-less or low-code approaches. C, D, E have factual errors.",
+      "pattern": "Source-to-target without code: EventBridge Pipes for filter + enrich + transform + target. Lambda FilterCriteria for filter-then-Lambda. Firehose for buffered S3/Redshift/OpenSearch delivery. Step Functions for complex multi-step orchestration.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "EventBridge Pipes",
+          "url": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes.html"
+        }
+      ]
+    },
+    {
+      "id": "orch005",
+      "scenario": "A team uses SQS for asynchronous task processing. They want messages to be delivered exactly once, in strict order, with deduplication.",
+      "question": "Which SQS queue type FITS exactly-once + ordered delivery?",
+      "choices": [
+        "SQS High-Throughput FIFO is a different queue type — provides exactly-once + 100,000 msg/sec; standard FIFO is limited to 100/sec and is being deprecated for new workloads",
+        "SQS FIFO queue — guarantees exactly-once processing within deduplication window (5 min default) AND first-in-first-out ordering within MessageGroupId; max 3,000 messages/sec without batching, 30,000/sec with batching; ContentBasedDeduplication or explicit MessageDeduplicationId",
+        "Amazon Kinesis Data Streams with per-shard ordering — Kinesis is the AWS-recommended exactly-once messaging service, replacing SQS FIFO across all use cases since the 2024 messaging service consolidation",
+        "SQS Standard queue with manual deduplication via DynamoDB-backed message-id tracking — Standard queues guarantee FIFO order with sender-side dedup checks at the application level when the SQS client library version 2.x is used"
+      ],
+      "correct": 1,
+      "explanation": "SQS queue types:\n• STANDARD: at-least-once delivery, best-effort ordering, nearly unlimited throughput. May see duplicates and out-of-order. Use when: high throughput, can tolerate occasional duplicates and out-of-order.\n• FIFO: exactly-once processing within DEDUPLICATION WINDOW (5 min default). Strict FIFO ordering within MessageGroupId. Throughput limits: 300 msg/sec per queue without batching; 3,000 with batching; HIGH THROUGHPUT FIFO mode unlocks higher throughput.\n• HIGH THROUGHPUT FIFO (a SETTING on FIFO queue, not separate type): up to 70,000 msg/sec with batching for FIFO benefits at higher scale.\n• MESSAGE GROUP: messages with same MessageGroupId are processed in order; different groups are independent.\n• DEDUP: ContentBasedDeduplication (hash of body) OR explicit MessageDeduplicationId.\n\nC partially right but wrong on details. D: Kinesis has per-shard ordering and is at-least-once; not a FIFO replacement.",
+      "pattern": "Messaging choice: SQS Standard for high-throughput at-least-once, SQS FIFO for ordered exactly-once (with dedup window), Kinesis Data Streams for replayable streaming with multi-consumer (at-least-once), MSK for Kafka API.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "SQS FIFO queues",
+          "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/FIFO-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "orch006",
+      "scenario": "A team uses Lambda to process SQS messages. They want to ensure that if Lambda fails to process a message after retries, the message is captured for analysis without blocking the queue or losing data.",
+      "question": "Select the TWO mechanisms that capture failed Lambda+SQS messages.",
+      "choices": [
+        "Lambda destinations on the event source mapping — for SQS event sources, configure on-failure destination (SQS or SNS) that receives metadata (message ID, error info) for the failed batch processing",
+        "Lambda automatically retains failed messages for 30 days in CloudWatch — query CloudWatch Logs for the failed message content and use built-in retry-from-logs to reprocess directly",
+        "AWS Trusted Advisor's Failed-Lambda check — Advisor enumerates failed messages across all functions in your account and provides a console link to manually reprocess them within 7 days",
+        "Use Step Functions to wrap every Lambda — Step Functions automatically captures all errors with no additional configuration needed; the AWS-recommended pattern for any Lambda+SQS workload",
+        "SQS redrive policy with MaxReceiveCount — after N failed processings, SQS automatically moves the message to a configured dead-letter queue (DLQ); from the DLQ, manual investigation, replay, or reprocessing"
+      ],
+      "correctMulti": [
+        0,
+        4
+      ],
+      "explanation": "Lambda + SQS failure handling:\n• SQS REDRIVE POLICY with MaxReceiveCount: queue-level setting. After N failed receive cycles, SQS moves the message to the DLQ. DLQ is just another SQS queue.\n• LAMBDA EVENT SOURCE MAPPING ON-FAILURE DESTINATION: function-level setting. Targets: SQS or SNS. Receives BATCH-LEVEL failure metadata (message IDs, error info) — different from the redrive policy.\n• REPORT BATCH ITEM FAILURES: function returns a list of message IDs that failed within a batch; only those retry, others are deleted.\n• COMBINING: SQS DLQ catches per-message terminal failures; Lambda destinations catch per-batch issues.\n\nC, D, E are fabricated.",
+      "pattern": "Lambda + SQS resilience: visibility timeout + MaxReceiveCount + DLQ + ReportBatchItemFailures + on-failure destination. Monitor: ApproximateAgeOfOldestMessage, DLQ depth, error rate.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda + SQS dead-letter queues",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html"
+        }
+      ]
+    },
+    {
+      "id": "orch007",
+      "scenario": "A team builds a microservices architecture using SQS for inter-service messaging. They want a publisher to fan out a single event to multiple service consumers, each with independent retry and DLQ.",
+      "question": "Select the TWO AWS pub/sub fanout patterns that PROVIDE per-consumer queues.",
+      "choices": [
+        "Kinesis Data Streams with multiple consumer applications using separate KCL applications — each application maintains its own checkpoint table for per-consumer retry semantics and DLQ via app-level error handling",
+        "EventBridge bus with rules routing to SQS targets (one rule + queue per consumer pattern); content-based routing on JSON event content; richer integration ecosystem (SaaS partners, schema registry, archive/replay); same per-consumer-queue isolation",
+        "Single SQS queue with multiple consumer Lambdas — each Lambda reads from the same queue; all consumers share retry semantics and process the same messages in fanout fashion at the SQS layer",
+        "SNS topic with multiple SQS queue subscribers (one queue per consumer service); SNS publishes to all subscribed queues; each consumer reads its own queue with independent visibility, retry, DLQ; supports message filtering at SNS subscription level",
+        "DynamoDB Streams shared with multiple Lambda triggers — each Lambda processes the same change stream independently with per-Lambda DLQ configuration"
+      ],
+      "correctMulti": [
+        1,
+        3
+      ],
+      "explanation": "Pub/sub fanout patterns with per-consumer queues:\n• SNS + SQS FAN-OUT: classic AWS pattern. SNS topic publishes to multiple SQS subscribers. Each subscriber gets independent retry/DLQ. SNS message filtering at SUBSCRIPTION level.\n• EVENTBRIDGE + SQS: rules subscribe queues to event buses. Content-based routing on JSON event content. Schema registry. Archive + replay. Partner SaaS events.\n• DIFFERENCES:\n  - Throughput: SNS scales higher; EventBridge ~10K/sec.\n  - Filtering: SNS filter policies (attributes + body); EventBridge full JSON content matching.\n  - Latency: SNS ~ms; EventBridge slightly higher.\n\nC: single queue with multiple Lambda consumers is competing-consumer pattern (each message processed once), NOT fanout. D: KCL is for stream processing, not queue-based isolation. E: DDB Streams limited to ~2 consumer per shard.",
+      "pattern": "Pub/sub fanout: SNS+SQS (high-throughput, simple), EventBridge+SQS (rich content routing, partners). Each consumer gets own queue → independent retry/DLQ/throughput. For Kafka ecosystem: MSK with per-consumer-group offsets.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "SNS to SQS fanout",
+          "url": "https://docs.aws.amazon.com/sns/latest/dg/sns-sqs-as-subscriber.html"
+        }
+      ]
+    },
+    {
+      "id": "orch008",
+      "scenario": "A Step Functions workflow includes a step that calls a third-party HTTP API. The team wants to call HTTPS endpoints directly without writing a Lambda wrapper.",
+      "question": "Which Step Functions feature ENABLES direct HTTP calls?",
+      "choices": [
+        "Use AWS API Gateway as a proxy — Step Functions calls API Gateway as an intermediate, which forwards to the third-party API; this is the canonical AWS pattern for external HTTP integration in workflows",
+        "Step Functions HTTPS Task / EventBridge API Destinations integration — Step Functions states can call external HTTP/HTTPS endpoints via the optimized HTTP integration (OAuth, API key, OAuth2 client credentials supported); request/response handled in the state machine without Lambda glue; integrates with Connection objects (managed credential storage in Secrets Manager) for auth",
+        "Step Functions has no native HTTP integration; you must wrap external API calls in Lambda functions which adds latency and operational complexity but is the only AWS-supported pattern",
+        "Step Functions HTTPInvoke task — direct HTTP integration since 2020; URL and auth are static fields in the ASL state definition with built-in support for OAuth flows and request signing across major API standards"
+      ],
+      "correct": 1,
+      "explanation": "Step Functions HTTPS Task (via EventBridge API Destinations integration, since 2023):\n• Direct HTTP/HTTPS calls from Step Functions states — no Lambda needed.\n• EVENTBRIDGE CONNECTIONS: managed credential storage. Auth types: API Key (header), Basic Auth, OAuth Client Credentials Grant. Credentials stored in Secrets Manager.\n• EVENTBRIDGE API DESTINATIONS: define endpoint URL + HTTP method + connection. Reusable across Step Functions and EventBridge rules.\n• STEP FUNCTIONS STATE: 'arn:aws:states:::http:invoke' uses the API Destination + connection.\n• ALTERNATIVE: HTTP Task Token pattern (callback) for long-running HTTP operations.\n\nB describes a fabricated 'HTTPInvoke' task. C is wrong. D is the older workaround pattern.",
+      "pattern": "Step Functions external HTTP: HTTPS Tasks via EventBridge API Destinations + Connections (managed auth). Replaces Lambda-as-HTTP-proxy in workflows. For long-running HTTP, callback pattern (Task Token + .waitForTaskToken).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Step Functions HTTPS Task",
+          "url": "https://docs.aws.amazon.com/step-functions/latest/dg/connect-third-party-apis.html"
+        }
+      ]
+    },
+    {
+      "id": "orch009",
+      "scenario": "A team needs to schedule recurring tasks: daily ETL at 2am, hourly health checks, monthly billing report. They want managed cron with retry, monitoring, and centralized governance.",
+      "question": "Which AWS service is PURPOSE-BUILT for scheduled tasks at scale?",
+      "choices": [
+        "Amazon EventBridge Rules with schedule expressions — EventBridge rules with cron patterns are functionally equivalent to Scheduler and recommended for new workloads at any scale because they share the same backend infrastructure",
+        "Use AWS Lambda's CloudWatch Events trigger — CloudWatch Events is the AWS-recommended scheduler for Lambda, with built-in retry, DLQ, and cron expressions managed via the Lambda console",
+        "AWS Step Functions with a Wait state in a long-running execution — Wait state delays execution to a specific time; the AWS-recommended pattern for scheduled workflows because it provides full state machine semantics",
+        "Amazon EventBridge Scheduler — managed cron service; one-time or recurring schedules (cron + rate expressions, time zones, flexible time windows); targets: 200+ AWS services (Lambda, Step Functions, ECS run-task, SQS, SNS, etc.); supports retry policies, DLQ for failed invocations, IAM-based access; replaces older EventBridge scheduled rules at scale"
+      ],
+      "correct": 3,
+      "explanation": "Amazon EventBridge Scheduler (GA 2022):\n• Purpose-built for scheduled task invocation at scale.\n• ONE-TIME or RECURRING schedules.\n• EXPRESSIONS: at(timestamp), rate(5 minutes), cron(0 2 * * ? *) — full cron support with time zones.\n• FLEXIBLE TIME WINDOWS: spread invocations within a window to avoid downstream thundering herds.\n• TARGETS: 200+ AWS services via 'universal' targets.\n• ERROR HANDLING: configurable retry policy + DLQ for failures.\n• SCALE: millions of schedules per region.\n• vs EVENTBRIDGE RULES SCHEDULE: rules also have schedule expressions but limited target set, fewer features. Scheduler is preferred for new schedule workloads.\n\nB: 'CloudWatch Events' is the older name for EventBridge rules. C: EventBridge rules are similar but limited; Scheduler is recommended. D: Step Functions Wait works for very-long-delay jobs but isn't a proper scheduler.",
+      "pattern": "Scheduling: EventBridge Scheduler (modern, scale, target-rich). EventBridge Rules schedule (older, fewer features). Step Functions Wait for one-off long delays embedded in workflow.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "EventBridge Scheduler",
+          "url": "https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html"
+        }
+      ]
+    },
+    {
+      "id": "orch010",
+      "scenario": "A Step Functions Standard workflow has a step that calls an external system that may take hours to respond. The team wants the workflow to wait for the external response without consuming Step Functions resources continuously.",
+      "question": "Select the TWO Step Functions patterns that ENABLE long-running external waits.",
+      "choices": [
+        "Step Functions Wait state with a 24-hour timeout — Wait states allow long-running waits up to 1 year and are the canonical pattern for external system waits; the workflow polls the external system at the timeout and continues if response received",
+        "Task Token + .waitForTaskToken pattern — Step Functions emits a token to an external system; the workflow PAUSES; the external system processes and calls back via SendTaskSuccess or SendTaskFailure with the token; workflow resumes; supports up to 1-year wait (Standard workflow max)",
+        "Step Functions ParallelWait state — combines Parallel and Wait semantics for concurrent external integrations with built-in callback handling and exponential backoff retries",
+        "Activity worker pattern — define an Activity ARN; external worker (on-prem or non-AWS) polls Step Functions for tasks via GetActivityTask, processes, calls SendTaskSuccess; useful for systems behind firewalls that can't be invoked from AWS",
+        "Step Functions Polling state — Polling state automatically calls the external HTTP endpoint at a configurable interval and continues when a non-empty response is received; optimal for long-running external systems"
+      ],
+      "correctMulti": [
+        1,
+        3
+      ],
+      "explanation": "Step Functions long-running external integration patterns:\n• .waitForTaskToken (CALLBACK pattern, push-based):\n  1. State invokes target (e.g., SQS message, SNS, Lambda) with a TASK TOKEN.\n  2. Step Functions PAUSES — no compute consumed.\n  3. External system processes (could take hours/days).\n  4. External system calls SendTaskSuccess/SendTaskFailure with the token.\n  5. Workflow resumes.\n• ACTIVITY WORKER pattern (PULL-based):\n  1. Define an Activity (named ARN).\n  2. External worker polls Step Functions via GetActivityTask.\n  3. Worker processes; calls SendTaskSuccess.\n  4. Useful for: workers behind firewalls.\n\nC: Wait state is for KNOWN durations (delay until specific time or for specific duration). Not for callback waits. D, E are fabricated.",
+      "pattern": "Long-running waits in Step Functions: Task Token (.waitForTaskToken) for callback-driven push pattern; Activity workers for on-prem worker pull pattern; Wait states for fixed-duration delays. Standard workflows support up to 1-year executions.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Step Functions wait for callback",
+          "url": "https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-resource.html#connect-wait-token"
+        }
+      ]
+    },
+    {
+      "id": "orch011",
+      "scenario": "A team uses SQS Standard. Some messages are critical (must process within 1 minute); some are batch (can wait hours). All flow through one queue. Critical messages are getting delayed by batch backlog.",
+      "question": "Which architecture FITS priority-based message processing?",
+      "choices": [
+        "Multiple queues by priority — separate critical-queue and batch-queue; consumers prioritize reading from critical-queue before batch (e.g., Lambda with two event source mappings); routing happens at producer (publish to appropriate queue based on priority field) or via EventBridge Pipes / SNS filter policy / Lambda router",
+        "Configure SQS with the MessagePriority attribute in SendMessage — values 0-9 set processing order; standard queues automatically deliver high-priority messages first based on the priority field set during message publish",
+        "SQS doesn't support message priorities; the only way is to migrate to Kinesis Data Streams which supports per-message priority levels via the partition_priority field that automatically reorders shards by priority value",
+        "Use the SQS HighPriority queue type — separate queue type that always delivers messages within 1 minute regardless of queue depth; configure via the queue's QueueType parameter at creation time and it provides automatic priority handling"
+      ],
+      "correct": 0,
+      "explanation": "SQS priority handling:\n• SQS HAS NO NATIVE PRIORITY: messages within a queue are treated equally. SQS Standard delivers approximately FIFO; SQS FIFO is strict FIFO within MessageGroupId.\n• PRIORITY PATTERN: multiple queues, one per priority level. Producer routes by priority. Consumers prioritize critical queue.\n  - Lambda: separate event source mappings on each queue; configure consumer concurrency proportionally.\n  - ECS/EC2 consumers: poll high-priority queue first.\n  - EventBridge Pipes / SNS filter policy: route at publishing layer.\n• ANTI-PATTERN: single queue with priority field — SQS doesn't reorder by content.\n\nB, C, D are fabricated.",
+      "pattern": "Priority messaging on AWS: separate queues per priority level + consumer routing logic. For very simple priorities, dedicated Lambda concurrency per queue. For more complex SLAs, use Step Functions with priority-aware routing.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "SQS message priority pattern",
+          "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html"
+        }
+      ]
+    },
+    {
+      "id": "orch012",
+      "scenario": "A Step Functions workflow processes a file with 1 million records. The team wants to parallelize: process N records concurrently, manage failures per record, retry failed records.",
+      "question": "Which Step Functions feature FITS large-scale parallel processing?",
+      "choices": [
+        "Distributed Map state — designed for processing large datasets (S3 objects, S3 inventories, JSON arrays, CSV files) in parallel; spawns child executions (up to 10,000 concurrent), each processing a subset; tolerates child failures with toleratedFailurePercentage; output to S3; supports both Standard (long-running) and Express (high-throughput) child execution types",
+        "Use AWS Batch with Step Functions integration — Step Functions submits N parallel Batch jobs and waits for completion; Distributed Map is for small in-memory parallel processing only and is not appropriate for million-record workloads",
+        "Lambda with batch processing — single Lambda with 1M-record batch; Lambda handles parallelism internally with up to 1000 concurrent executions through the parallelism parameter for large batch jobs",
+        "Step Functions Parallel state — Parallel state runs branches concurrently; for 1M records, define 1M branches in the state machine definition or use the inline-branches generator; Parallel scales to any branch count"
+      ],
+      "correct": 0,
+      "explanation": "Step Functions Distributed Map (introduced 2022):\n• Purpose-built for processing LARGE datasets in parallel.\n• ITEM SOURCE: S3 objects (each as one item), S3 prefix listing, S3 inventory, JSON array, CSV file in S3.\n• CHILD EXECUTIONS: spawned per item or batch (configurable batch size). Up to 10,000 concurrent child executions per Distributed Map.\n• EXECUTION TYPE: Express (high-throughput, short tasks) or Standard (long-running, audit).\n• ERROR HANDLING: maxConcurrency, maxItemsPerBatch, toleratedFailurePercentage, toleratedFailureCount.\n• OUTPUT: aggregated to S3.\n\nVS REGULAR (inline) MAP: limited to 40 concurrent + state size constraints.\n\nB: Batch + Step Functions valid for some patterns but Distributed Map is more native. C: Parallel state is for KNOWN-COUNT branches at design time. D: Lambda single-invocation for 1M records is sequential within an invocation.",
+      "pattern": "Large-scale parallel in Step Functions: Distributed Map (modern, S3 source, 10K concurrency). Inline Map for small (<40 items). Parallel for known-count fixed branches. For high-throughput short tasks, Express child executions.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Step Functions Distributed Map",
+          "url": "https://docs.aws.amazon.com/step-functions/latest/dg/concepts-asl-use-map-state-distributed.html"
+        }
+      ]
+    },
+    {
+      "id": "orch013",
+      "scenario": "A team uses EventBridge for event routing. They want to ingest events from a SaaS product (Stripe, Datadog, Auth0) directly into EventBridge.",
+      "question": "Which EventBridge feature INGESTS SaaS partner events?",
+      "choices": [
+        "EventBridge Polling Connectors — EventBridge polls the SaaS API on a schedule to fetch new events; supports full and incremental polling modes for SaaS systems that don't expose webhooks or event-streaming endpoints",
+        "AWS AppFlow — managed transfer service for SaaS data; AppFlow is the only AWS service for SaaS event ingestion to EventBridge and supports all major SaaS event-driven sources including event-style streaming with sub-second latency",
+        "EventBridge Partner Event Sources — SaaS partners (Stripe, Datadog, Auth0, Zendesk, Shopify, Segment, MongoDB, etc.) publish events to a partner event bus in your account via the partner's integration; you configure rules on the partner bus to route events to targets; OAuth/auth handled by the partner",
+        "EventBridge HTTP source — configure an HTTP endpoint that SaaS providers POST events to; the AWS-recommended pattern for any SaaS integration; supports OAuth and custom headers for authentication out of the box without partner-specific setup"
+      ],
+      "correct": 2,
+      "explanation": "EventBridge Partner Event Sources:\n• AWS partners with SaaS providers (Stripe, Datadog, Auth0, MongoDB, Zendesk, Shopify, OneLogin, Segment, PagerDuty, etc.).\n• Each partner integration: SaaS provider publishes events to a partner event bus in your account.\n• AUTH/INTEGRATION handled by the partner side; you authorize via the partner UI.\n• PARTNER BUS appears separately in your EventBridge console.\n• ALTERNATIVE for non-partnered SaaS: AppFlow (data sync, batch), HTTP-target-with-API-key, custom Lambda polling.\n\nB: EventBridge accepts events via PutEvents API but isn't a generic 'HTTP source'. C: AppFlow is for ETL-style data sync. D is fabricated.",
+      "pattern": "SaaS to AWS event flow: EventBridge Partner Event Sources (real-time, native), AppFlow (ETL-style, batch transfer), Lambda + scheduled poll, webhooks → API Gateway → EventBridge PutEvents.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "EventBridge SaaS partner sources",
+          "url": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-saas.html"
+        }
+      ]
+    },
+    {
+      "id": "orch014",
+      "scenario": "A team needs cross-account event routing: events from account A (production) must reach EventBridge in account B (security tooling) for centralized analysis.",
+      "question": "Select the TWO mechanisms for cross-account EventBridge events.",
+      "choices": [
+        "Cross-account events require AWS Direct Connect for dedicated network path — public internet routing is not supported for cross-account EventBridge for security and compliance reasons",
+        "VPC peering between account A and account B EventBridge VPC endpoints — peering is required for cross-account event routing because EventBridge runs in a regional VPC by default",
+        "Bus-to-bus routing: EventBridge rule in account A targets the EventBridge bus in account B; account B's bus has a resource policy allowing PutEvents from account A; events flow directly bus-to-bus over AWS backbone",
+        "Use AWS Resource Access Manager (RAM) to share the EventBridge bus from account B to account A — RAM-shared buses are accessible bidirectionally and provide automatic cross-account routing without resource policies",
+        "Cross-account targets: EventBridge rule in account A targets a Lambda or SQS in account B; resource policies on the target allow account A to invoke; events flow from rule to cross-account target"
+      ],
+      "correctMulti": [
+        2,
+        4
+      ],
+      "explanation": "Cross-account EventBridge:\n• BUS-TO-BUS: rule in account A → target = arn:aws:events:region:ACCOUNT-B:event-bus/BUS. Account B's bus has resource policy allowing PutEvents from account A. Events flow over AWS backbone.\n• CROSS-ACCOUNT TARGETS: rule in account A → target in account B (Lambda, SQS, SNS, Step Functions, etc.). Target's resource policy allows account A.\n• ROLE-BASED: rule's IAM role assumes a role in target account (alternative).\n\nC: VPC peering not needed (EventBridge is managed). D: RAM doesn't share EventBridge buses. E: cross-account doesn't need DX.",
+      "pattern": "Cross-account event flow: bus-to-bus for centralized aggregation, direct cross-account targets for one-off integrations. Resource policies on target side. CloudTrail for audit.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Cross-account events in EventBridge",
+          "url": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-cross-account.html"
+        }
+      ]
+    },
+    {
+      "id": "orch015",
+      "scenario": "A team needs a managed transfer of data from Salesforce CRM to Amazon S3 daily, with field mapping, filtering, and partial-failure handling.",
+      "question": "Which AWS service is PURPOSE-BUILT for SaaS data transfer?",
+      "choices": [
+        "AWS Glue Connectors — Glue's marketplace connector library provides Salesforce and other SaaS integrations with full ETL semantics including incremental loads, schema discovery, and dependency management for production SaaS data pipelines",
+        "AWS Database Migration Service (DMS) with the Salesforce source endpoint — DMS handles SaaS data transfer alongside its database migration capability and includes native Salesforce connectors with bulk API integration",
+        "Amazon AppFlow — managed transfer between SaaS sources (Salesforce, ServiceNow, Slack, Marketo, Datadog, Zendesk, SAP, Google Analytics, etc.) and AWS targets (S3, Redshift, EventBridge, SAP); supports field mapping, filtering, validation, partial-fail handling, on-demand or scheduled triggers, change-data-capture for some sources",
+        "AWS DataSync — DataSync is the recommended service for SaaS-to-AWS data transfer with managed connectors for major SaaS sources including built-in OAuth flows for Salesforce and field-level transformation"
+      ],
+      "correct": 2,
+      "explanation": "Amazon AppFlow:\n• Purpose-built for SaaS-to-AWS bidirectional data transfer.\n• SOURCES: Salesforce, ServiceNow, Slack, Marketo, Trend Micro, Zendesk, Datadog, Veeva, Amplitude, SAP OData, Google Analytics, Mailchimp, Snowflake, etc.\n• TARGETS: S3, Redshift, EventBridge, Salesforce (bidirectional), Snowflake, Lookout for Metrics, custom HTTP.\n• FEATURES: field-level mapping, transformation (JSON-path-based), validation, filter conditions, partial-fail handling, ON-DEMAND or scheduled flows, EVENT-DRIVEN (CDC for Salesforce), masking sensitive fields.\n• AUTH: stored connectors per SaaS source.\n\nB: DataSync is for file/storage transfer (NAS, S3, EFS, FSx), NOT SaaS API. C: Glue has SaaS connectors but AppFlow is purpose-built. D: DMS is for databases.",
+      "pattern": "SaaS data sync to AWS: AppFlow (managed, broad SaaS coverage). Glue connectors for custom ETL. EventBridge Partner Sources for event-streaming style.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon AppFlow",
+          "url": "https://docs.aws.amazon.com/appflow/latest/userguide/what-is-appflow.html"
+        }
+      ]
+    },
+    {
+      "id": "orch016",
+      "scenario": "A team's Step Functions workflow uses many Lambda invocations. They notice cost is high. They want to optimize by reducing invocations or using direct service integrations.",
+      "question": "Select the TWO optimization strategies for Step Functions cost.",
+      "choices": [
+        "Increase Lambda memory to 10 GB across all states — larger Lambdas process states faster, reducing total state transitions and the resulting Step Functions billing component for workflows with many sequential Lambda calls",
+        "Replace all Step Functions with Lambda chained via SNS — Lambda + SNS chain is cheaper than Step Functions for any workflow because SNS notifications are billed at a lower per-event rate than state transitions",
+        "Direct AWS service integrations — Step Functions natively integrates with 200+ AWS services (DynamoDB GetItem/PutItem, SQS SendMessage, SNS Publish, EventBridge PutEvents, ECS RunTask, S3 GetObject, SageMaker, Glue, etc.) — call them directly without Lambda glue, eliminating Lambda invocation cost and latency",
+        "Use Step Functions Reserved Capacity (1- or 3-year commit) for ~50% discount on state transitions — applicable to both Standard and Express workflows in production accounts with predictable workflow volume",
+        "Choose Standard vs Express based on workload character — Standard charges per state transition (~$25/M); Express charges per execution + duration (~$1/M for typical), so high-volume short workflows benefit from Express"
+      ],
+      "correctMulti": [
+        2,
+        4
+      ],
+      "explanation": "Step Functions cost optimization:\n• DIRECT INTEGRATIONS: each direct service call is one state transition, no Lambda invocation. Eliminates Lambda's invoke overhead + execution cost.\n• STANDARD vs EXPRESS: Standard charges per state transition (~$25/M); Express charges per execution + memory-duration (~$1/M for typical). For high-volume short workflows, Express is significantly cheaper.\n• MAP STATE OPTIMIZATION: Distributed Map with Express child executions for high-throughput.\n\nC: Lambda memory affects Lambda cost, not state-transition cost. D: Lambda + SNS chain LOSES Step Functions benefits. E: there's no Step Functions Reserved Capacity.",
+      "pattern": "Step Functions cost: prefer direct integrations over Lambda glue. Express for high-throughput short, Standard for audit-required long. Distributed Map with Express children.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Step Functions service integrations",
+          "url": "https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-services.html"
+        }
+      ]
+    },
+    {
+      "id": "orch017",
+      "scenario": "A team's SQS message visibility timeout is 30 seconds. Some Lambda processings take 90 seconds. They notice messages being processed multiple times (duplicate processing).",
+      "question": "What is the LIKELY cause and the FIX?",
+      "choices": [
+        "Visibility timeout configurations are obsolete in modern SQS; messages are tracked by sequence number and never duplicated regardless of processing time when the queue's UniqueProcessing flag is set to true",
+        "Lambda has a known bug duplicating SQS messages on long-running invocations; AWS recommends migrating to EventBridge Pipes which doesn't have this issue and is the canonical replacement for Lambda+SQS in production workloads",
+        "The issue is Lambda's at-least-once delivery semantics; switch to ECS Fargate consumers for exactly-once SQS processing because Fargate provides stronger consistency guarantees than Lambda for queue processing",
+        "Visibility timeout shorter than processing time — when Lambda exceeds 30 seconds, SQS makes the message visible again to other consumers (or future Lambda retries) → duplicate processing. FIX: set visibility timeout > expected processing time (Lambda max 15 min); or use Lambda's automatic visibility extension via the event source mapping; or use ChangeMessageVisibility API mid-processing"
+      ],
+      "correct": 3,
+      "explanation": "Visibility timeout vs processing time:\n• When SQS delivers a message, it becomes invisible for the visibility timeout duration.\n• If consumer doesn't successfully process and DELETE the message within that time, SQS marks it visible again and another consumer (or retry) picks it up.\n• If processing takes 90 seconds but timeout is 30 seconds, message is re-delivered while still being processed → duplicate.\n• FIXES:\n  - Set visibility timeout > maximum processing time.\n  - Lambda event source mapping AUTOMATICALLY EXTENDS visibility timeout while function runs.\n  - Explicit ChangeMessageVisibility API mid-processing.\n  - IDEMPOTENT processing: design consumer to handle duplicates safely.\n\nB, C, D have factual errors.",
+      "pattern": "SQS + Lambda processing duration: set visibility timeout > processing time. Lambda's auto-extension helps but plan for worst case. Idempotent design assumed.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "SQS visibility timeout",
+          "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html"
+        }
+      ]
+    },
+    {
+      "id": "orch018",
+      "scenario": "A team uses EventBridge with custom buses. Events flow from many producers; multiple rules fan out to many targets. They want to inspect events for debugging and replay specific events from a date range.",
+      "question": "Select the TWO EventBridge features that support replay and inspection.",
+      "choices": [
+        "EventBridge Snapshots — periodic snapshots of bus state stored in S3; useful for compliance and rollback by replaying snapshot contents into the bus on schedule with built-in deduplication",
+        "EventBridge Archive — configure an archive on an event bus that stores events matching a pattern (or all events) for a specified retention period; archived events queryable; useful for compliance retention and replay source",
+        "EventBridge Logs — automatic CloudWatch Logs of every event for 30 days; logs are queryable with Logs Insights for debugging and indexed by event-id and source for fast lookup with no additional configuration required",
+        "EventBridge Rewind — bus-level rollback that re-delivers events from a specific timestamp; useful for recovering from rule misconfiguration with automatic deduplication based on event-id matching",
+        "EventBridge Replay — replay events from an archive within a time range to a target (the original bus or a different one); useful for testing rule changes against historical events, recovering from downstream failure, debugging"
+      ],
+      "correctMulti": [
+        1,
+        4
+      ],
+      "explanation": "EventBridge archive + replay:\n• ARCHIVE: persistent storage of events matching configured pattern (or all events on a bus). Retention configurable. Each archive associated with one bus. Charged per GB stored.\n• REPLAY: re-deliver events from an archive within a TIME RANGE to a target — typically the original bus (replay through rules) or a different bus (controlled testing).\n• ALSO: pattern-based archives capture only relevant events.\n• AUDIT: CloudTrail captures EventBridge management API calls.\n\nC, D, E are fabricated.",
+      "pattern": "EventBridge replay/audit: archive + replay for debugging and recovery. Schema registry to discover/validate event shapes. CloudTrail for management audit.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "EventBridge archive and replay",
+          "url": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-archive.html"
+        }
+      ]
+    },
+    {
+      "id": "orch019",
+      "scenario": "A team's Step Functions Standard workflow fails intermittently. They want to debug: see exact execution history, identify which state failed, understand input/output at each state, and reproduce the failure.",
+      "question": "Which Step Functions debugging features APPLY?",
+      "choices": [
+        "Execution history retained 90 days in console for Standard workflows (full per-state input/output/errors/retries with Graph view), CloudWatch Logs (optional verbose), CloudTrail for management API audit, X-Ray integration for distributed tracing across Lambda + Step Functions, reproduce failures by replaying execution input as new execution",
+        "AWS X-Ray for Step Functions has been deprecated; use OpenTelemetry directly via the ADOT collector for Step Functions traces because X-Ray no longer integrates with state machines as of 2024",
+        "Step Functions Debug Mode — set debug=true on the state machine to enable detailed per-state execution history; off by default to save cost; required for any state-level visibility into Standard workflows",
+        "Step Functions has no debugging features beyond CloudWatch Logs; for observability, instrument every Lambda with custom logging because the state machine layer doesn't expose per-state metadata to the customer"
+      ],
+      "correct": 0,
+      "explanation": "Step Functions observability:\n• EXECUTION HISTORY (Standard workflows): retained 90 days. Every state execution: input, output, errors, retries, timing. Console Graph view shows state machine + execution path.\n• EXPRESS WORKFLOWS: no in-console history; CloudWatch Logs for traces.\n• CLOUDWATCH LOGS: optional for Standard.\n• X-RAY: integrates with Step Functions for distributed tracing.\n• CLOUDTRAIL: management API audit.\n• REPLAY VIA NEW EXECUTION: take failed execution input, restart with same input.\n\nB is wrong. C is fabricated. D: X-Ray IS integrated with Step Functions and is not deprecated.",
+      "pattern": "Step Functions observability: execution history (Standard, in-console), CloudWatch Logs, X-Ray for distributed tracing, CloudTrail for audit. Express trades in-console history for cost.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Step Functions execution history",
+          "url": "https://docs.aws.amazon.com/step-functions/latest/dg/concepts-state-machine-data.html"
+        }
+      ]
+    },
+    {
+      "id": "orch020",
+      "scenario": "A team runs SNS for fanout. They want to encrypt messages at rest and limit which AWS principals can publish to the topic (only specific Lambda functions and EC2 roles).",
+      "question": "Which SNS security features APPLY?",
+      "choices": [
+        "SNS topic encryption with KMS (CMK or AWS-managed) for at-rest encryption; topic ACCESS POLICY (resource policy) restricts publish/subscribe to specific principals (account ARNs, role ARNs, with conditions like aws:SourceArn for service principals); identity policies on the calling principal also required; combine for defense in depth",
+        "Configure SNS with TLS-only flag — TLS in-transit is the only encryption SNS supports; at-rest encryption is automatic and not configurable through customer-controlled keys for compliance with AWS data-residency policies",
+        "SNS doesn't support at-rest encryption; for encrypted messaging use SQS encrypted queues exclusively as the AWS-recommended pattern for sensitive payload distribution to multiple subscribers",
+        "Use AWS Cognito to issue per-publisher tokens to SNS — Cognito-integrated SNS topics enforce principal restrictions through token-bound publish operations and are the AWS-recommended security model for production SNS topics"
+      ],
+      "correct": 0,
+      "explanation": "SNS security features:\n• AT-REST ENCRYPTION: KMS encryption (CMK or AWS-managed). Configurable per topic.\n• IN-TRANSIT: TLS by default for SNS API.\n• ACCESS POLICY (resource policy): restrict who can Publish, Subscribe, Receive. Conditions: aws:SourceArn (when invoked by a service like S3 or CloudWatch Alarms), aws:SourceAccount, aws:PrincipalOrgID.\n• IDENTITY POLICIES: principals need sns:Publish on the topic ARN.\n• ENDPOINT ENCRYPTION: HTTPS endpoints; subscribers may need to verify SigV4 signatures.\n\nB, C, D have factual errors.",
+      "pattern": "SNS security: KMS at-rest, TLS in-transit, topic policy restricting principals, identity policies on publishers, conditions for service-principal mitigation. Audit via CloudTrail.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "SNS security best practices",
+          "url": "https://docs.aws.amazon.com/sns/latest/dg/sns-security.html"
+        }
+      ]
+    }
+  ]
+}

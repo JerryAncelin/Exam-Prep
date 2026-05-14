@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Relational Databases",
+    "id": "relational-db",
+    "difficulty": "expert",
+    "description": "RDS, Aurora, Babelfish, RDS Proxy, DMS+SCT. Managed relational databases, replication, migration, and connection management."
+  },
+  "questions": [
+    {
+      "id": "rdb001",
+      "scenario": "A team needs the highest availability and read throughput from a PostgreSQL-compatible managed database. They evaluate Aurora PostgreSQL vs RDS PostgreSQL Multi-AZ.",
+      "question": "Which differences SUPPORT choosing Aurora over RDS PostgreSQL Multi-AZ?",
+      "choices": [
+        "Aurora supports only MySQL; for PostgreSQL workloads, RDS Multi-AZ is the only managed option. Aurora's storage layer was designed around InnoDB semantics and cannot host the PostgreSQL WAL/heap format. AWS has stated PostgreSQL on Aurora is on the roadmap but not yet GA",
+        "Aurora and RDS Multi-AZ are functionally identical at the engine level \u2014 both run the same PostgreSQL binary with the same SQL surface. The differences are operational rather than architectural: Aurora has lower instance-hour cost and slightly faster failover, so the choice should be made on cost alone for new clusters",
+        "Aurora replicates the storage layer at 6-way across 3 AZs (vs RDS Multi-AZ's two-instance synchronous replica). Aurora supports up to 15 read replicas with sub-100ms replication lag, sharing the same storage. Aurora failover is typically <30s (vs RDS Multi-AZ ~60-120s). Aurora scales storage automatically up to 128 TiB without manual provisioning",
+        "RDS Multi-AZ uses native PostgreSQL streaming replication, which preserves exact engine semantics; Aurora's storage-layer replication breaks PostgreSQL compatibility for some logical-replication and pg_stat_replication queries. Aurora is also more expensive per instance-hour, making RDS Multi-AZ the safer choice for any PostgreSQL-compatibility-sensitive workload"
+      ],
+      "correct": 2,
+      "explanation": "Aurora vs RDS Multi-AZ:\n\u2022 AURORA STORAGE: 6 copies across 3 AZs (2 per AZ) at the storage layer. Tolerates loss of an entire AZ + one additional copy without data loss; loss of an AZ without write loss.\n\u2022 AURORA REPLICAS: up to 15 read replicas sharing the same storage volume; replication lag typically <100ms (replicas read from the shared storage, not via traditional log shipping).\n\u2022 FAILOVER: Aurora <30s typical; RDS Multi-AZ 60-120s.\n\u2022 STORAGE SCALING: Aurora auto-scales up to 128 TiB; RDS requires manual increase.\n\u2022 AURORA SERVERLESS V2: per-second auto-scaling compute.\n\u2022 AURORA GLOBAL: cross-region read replicas with <1s lag.\n\nRDS Multi-AZ uses synchronous block-level replication to a standby (single standby in classic Multi-AZ; Multi-AZ DB Cluster has 2 readable standbys for PostgreSQL/MySQL).\n\nAurora is the higher-performance, higher-availability choice. RDS Multi-AZ has cost advantages and broader engine support (Oracle, SQL Server).\n\nB, C, D have factual errors.",
+      "pattern": "Database HA tiers: Aurora (top \u2014 6-way storage, 15 replicas, fast failover, auto-scale storage). RDS Multi-AZ DB Cluster (3 instances, readable standbys, MySQL/PostgreSQL). RDS Multi-AZ (1 standby, available for all engines). Single AZ (dev only). Aurora Serverless v2 for variable workloads. Aurora Global for cross-region.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora vs RDS comparison",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Concepts.AuroraOverview.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb002",
+      "scenario": "A serverless application uses Aurora Serverless v1 with random workload patterns: idle for hours, then bursts to high concurrency. The team is hitting cold-start latency when scaling from paused state.",
+      "question": "What is the BEST migration path?",
+      "choices": [
+        "Stay on Aurora Serverless v1 with a higher minimum capacity setting to eliminate cold starts; Serverless v1's auto-pause is the cause, so disabling auto-pause and raising the floor capacity removes the cold start. Aurora Serverless v2 is intended for new workloads and migration carries unnecessary risk for an existing system",
+        "Use RDS Proxy in front of Aurora Serverless v1 \u2014 the Proxy keeps a warm connection pool to the cluster, eliminating the perception of cold starts from the application layer. The connection pooling masks the underlying database pause/resume cycle by reusing existing pooled connections during reactivation",
+        "Migrate to Aurora Serverless v2 \u2014 uses ACU (Aurora Capacity Units) with per-second auto-scaling at a fine granularity, no full pause-then-cold-start cycle; minimum ACU configurable as low as 0.5; scaling is much faster (seconds, not minutes); supports MySQL 8 and PostgreSQL 13+; supports read replicas",
+        "Migrate to Aurora Provisioned with Auto Scaling on read replicas \u2014 provisioned never has cold starts, and read-replica Auto Scaling absorbs burst load via additional readers. Cold starts only happen with serverless products; once you're on provisioned, the bursty workload behaves predictably even at the cost of always-on baseline capacity"
+      ],
+      "correct": 2,
+      "explanation": "Aurora Serverless v1 \u2192 v2 migration:\n\u2022 AURORA SERVERLESS V1: full pause-and-resume model; pause after configurable inactivity, cold-start when traffic resumes (30+ seconds typical). Coarse-grained scaling. Limited engine versions.\n\u2022 AURORA SERVERLESS V2: ACU-based, per-second scaling. Doesn't pause to zero (configurable minimum, e.g., 0.5 ACU). Scales up in seconds. Supports modern engine versions (MySQL 8, PostgreSQL 13+). Supports read replicas.\n\u2022 AWS RECOMMENDATION: migrate v1 to v2 for new workloads; v1 is in maintenance mode.\n\nB: v1 minimum capacity reduces cold starts but doesn't eliminate them; v2 is the better path. C: provisioned doesn't auto-scale compute size \u2014 only replicas \u2014 so cost-inefficient for bursty. D: RDS Proxy helps with connection management but doesn't address engine cold start.",
+      "pattern": "Aurora deployment model: Serverless v2 for variable workloads (preferred over v1; per-second scaling, no full pause). Provisioned for steady predictable load with ACUs reserved at known scale. RDS Proxy in front for connection pooling regardless. v1 \u2192 v2 migration via DB-level upgrade or new cluster + DMS.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora Serverless v2",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb003",
+      "scenario": "A microservices architecture has 200 Lambda functions connecting to an Aurora PostgreSQL cluster. Connection establishment latency is high; the cluster is overwhelmed by many short-lived connections.",
+      "question": "Which AWS service SOLVES the Lambda + Aurora connection problem?",
+      "choices": [
+        "Amazon RDS Proxy \u2014 managed connection pooler that sits between Lambda (or other clients) and the database; pools and reuses database connections; supports IAM authentication; significantly reduces cold-start connection time and avoids database connection exhaustion under high Lambda concurrency; supports Aurora MySQL/PostgreSQL and RDS MySQL/PostgreSQL/MariaDB/SQL Server",
+        "Lambda Provisioned Concurrency alone \u2014 pre-warmed Lambda environments reuse their database connections across invocations, so cold-start connection establishment is amortized. Combined with a reasonable Provisioned Concurrency floor matching peak burst, this avoids any need for an external connection pooler",
+        "Use a custom EC2-based PgBouncer in front of Aurora \u2014 RDS Proxy doesn't support PostgreSQL, only MySQL and MariaDB. PgBouncer on EC2 with multi-AZ Auto Scaling provides the connection pooling needed for Lambda's high-concurrency pattern, and it's been the standard PostgreSQL connection-pooling tool for years",
+        "Amazon Cognito Identity Pools issue per-Lambda database credentials with shared connection pools \u2014 Cognito's database integration handles connection management automatically, mapping each Lambda invocation's IAM role to a pooled database connection so cold starts don't cause connection storms"
+      ],
+      "correct": 0,
+      "explanation": "Amazon RDS Proxy:\n\u2022 Managed PgBouncer-equivalent for RDS/Aurora.\n\u2022 POOLS connections to database (shared pool); applications get pseudo-connections.\n\u2022 REUSES backend connections across many short-lived client connections (e.g., Lambda invocations).\n\u2022 REDUCES cold-start latency (don't pay for full TLS+auth on every Lambda invoke if proxy holds backend connection).\n\u2022 PREVENTS connection exhaustion (database has finite max_connections).\n\u2022 IAM AUTH: optional; clients authenticate to proxy via IAM, proxy holds the actual DB password (Secrets Manager).\n\u2022 MULTI-AZ for HA.\n\u2022 Compatible with Aurora MySQL/PostgreSQL, RDS MySQL/MariaDB/PostgreSQL/SQL Server.\n\nB: provisioned concurrency keeps Lambda warm but each Lambda still opens its own connection without Proxy. C is fabricated. D: Proxy DOES support PostgreSQL.",
+      "pattern": "Lambda + RDS connection pattern: RDS Proxy in path. Configure Lambda's IAM role with rds-db:connect on the proxy resource; or pass Secrets Manager secret via Proxy. Reduces cold-start auth, prevents connection exhaustion, simplifies failover handling. Pair with Lambda Provisioned Concurrency for the most-used functions.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon RDS Proxy",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb004",
+      "scenario": "A company is migrating a 4 TB Microsoft SQL Server database to AWS. They want minimal application changes, native T-SQL compatibility, and managed operation.",
+      "question": "Which AWS approach FITS each goal?",
+      "choices": [
+        "Babelfish for Aurora PostgreSQL \u2014 Aurora PostgreSQL with Babelfish translation layer that accepts SQL Server's TDS protocol and translates T-SQL to PostgreSQL; for compatible workloads, no application changes (apps still connect via SQL Server driver); cost-effective alternative to SQL Server licenses",
+        "Both A and B are valid: RDS SQL Server when full Microsoft compatibility is needed (specific T-SQL features, SQL Server-specific tools); Babelfish for cost savings on workloads where T-SQL compatibility is partial and the workload fits the supported subset; Babelfish migration via DMS + SCT for schema conversion",
+        "Migrate exclusively to Aurora MySQL \u2014 MySQL provides equivalent SQL Server functionality with lower cost \u2014 this is the canonical AWS pattern for the use case and aligns with the Well-Architected Framework's operational excellence pillar",
+        "RDS for SQL Server (one of: Express, Web, Standard, Enterprise editions) \u2014 managed Microsoft SQL Server with full T-SQL compatibility; license-included or BYOL (Bring Your Own License); Multi-AZ for HA; backup, patching managed by AWS; minimal application change required"
+      ],
+      "correct": 1,
+      "explanation": "SQL Server migration paths:\n\u2022 RDS FOR SQL SERVER: managed Microsoft SQL Server. Editions: Express (free, limited), Web, Standard, Enterprise. Pricing: license-included or BYOL. Full T-SQL compatibility. Use when: features specific to SQL Server (CLR, certain agents, specific T-SQL extensions).\n\u2022 BABELFISH FOR AURORA POSTGRESQL: Aurora PostgreSQL extension that accepts the SQL Server TDS wire protocol AND translates T-SQL into PostgreSQL. Apps connect via SQL Server drivers (no change). Cost-effective: no SQL Server licenses. Trade-off: subset of T-SQL features (Babelfish doesn't cover everything; some SQL Server features need rewrite).\n\u2022 MIGRATION TOOL: AWS SCT (Schema Conversion Tool) analyzes for compatibility, recommends rewrites; AWS DMS for data migration.\n\nA describes RDS SQL Server. B describes Babelfish. Both are valid; choose by feature compatibility analysis. C is the unified correct answer. D is wrong (MySQL \u2260 SQL Server).",
+      "pattern": "SQL Server on AWS: RDS for SQL Server (full compatibility, managed, license cost) or Babelfish for Aurora PostgreSQL (cost savings if T-SQL subset is sufficient). Use SCT to assess compatibility. DMS for data migration. EC2 for ultimate control (rarely needed). For Linux-only orgs, Babelfish helps avoid Windows-OS dependencies.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Babelfish for Aurora PostgreSQL",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/babelfish.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb005",
+      "scenario": "A company runs Oracle on-prem at 8 TB and wants to migrate to PostgreSQL on Aurora. The Oracle has many PL/SQL stored procedures and Oracle-specific features.",
+      "question": "Select the TWO AWS migration tools required for Oracle \u2192 Aurora PostgreSQL migration with minimal app downtime.",
+      "choices": [
+        "AWS Backup with cross-engine restore \u2014 backs up the Oracle database and restores into Aurora PostgreSQL with automatic schema conversion",
+        "AWS Snowball Edge \u2014 physical transfer of the Oracle data to AWS for offline import into Aurora PostgreSQL",
+        "AWS Database Migration Service (DMS) \u2014 performs full-load + ongoing CDC replication from Oracle to Aurora PostgreSQL; allows cutover with minutes of downtime instead of hours",
+        "AWS Schema Conversion Tool (SCT) \u2014 analyzes Oracle PL/SQL and converts to PostgreSQL PL/pgSQL; produces a compatibility report listing items requiring manual remediation",
+        "AWS Application Migration Service (MGN) \u2014 handles database migration as part of server migration with continuous block-level replication"
+      ],
+      "explanation": "(D) SCT covers schema/code conversion with the compatibility report. (C) DMS covers data migration with low-downtime cutover via continuous CDC. Together they form the Oracle \u2192 Aurora PostgreSQL migration stack. Wrong: (E) MGN is for server migration, not heterogeneous DB migration. (B) Snowball Edge doesn't help with schema conversion. (A) AWS Backup doesn't perform cross-engine restore.",
+      "pattern": "Heterogeneous DB migration = SCT (schema) + DMS (data + CDC cutover).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Schema Conversion Tool",
+          "url": "https://docs.aws.amazon.com/SchemaConversionTool/latest/userguide/CHAP_Welcome.html"
+        }
+      ],
+      "correctMulti": [
+        2,
+        3
+      ]
+    },
+    {
+      "id": "rdb006",
+      "scenario": "A team's Aurora MySQL cluster has many read-heavy workloads. They want to scale reads horizontally and route specific app workloads (BI dashboards) to non-primary replicas, leaving the primary for write-heavy traffic.",
+      "question": "Which Aurora feature ENABLES routed read scaling?",
+      "choices": [
+        "Aurora doesn't support per-workload read routing at the cluster level; the supported pattern is to deploy multiple Aurora clusters with cross-region read replicas, then route applications to different clusters via Route 53 weighted records or the application connection string",
+        "Aurora Routing Policies \u2014 Aurora has built-in workload routing that classifies queries by SQL pattern (e.g., SELECT vs UPDATE) and automatically directs them to optimal replicas. Configure routing rules in the cluster parameter group to map read patterns to specific replica groups",
+        "RDS Proxy reader pinning \u2014 Proxy assigns specific applications to specific read replicas via per-target-group configuration. Proxy already handles connection pooling, so its routing capabilities cover this pattern without needing a separate Aurora-specific endpoint feature",
+        "Aurora reader endpoint (auto load-balanced across all readers) + Aurora Custom Endpoints (groups of specific replicas with a stable endpoint name, e.g., 'analytics-endpoint' covering 3 specific replicas); apps use the cluster endpoint for writes, custom endpoints for specific read workloads, the standard reader endpoint for general reads"
+      ],
+      "correct": 3,
+      "explanation": "Aurora endpoints:\n\u2022 CLUSTER ENDPOINT: writes go to primary; if primary fails over, endpoint redirects to new primary.\n\u2022 READER ENDPOINT: load-balanced across all current readers; for general read scaling.\n\u2022 INSTANCE ENDPOINTS: per-instance hostnames; for direct targeting.\n\u2022 CUSTOM ENDPOINTS: customer-defined groups of instances. Common patterns:\n  - 'bi-endpoint' = readers tagged for analytics workload\n  - 'reporting-endpoint' = readers with specific instance class for reports\n  - 'failover-tier-A' = preferred failover targets\n\u2022 Apps connect via the appropriate endpoint based on workload character.\n\u2022 ROUTING IS DNS-LEVEL: the endpoint resolves to instance addresses; the app picks one connection per query.\n\nB is fabricated. C: Proxy doesn't pin to specific replicas in this way. D is wrong (Aurora supports per-workload routing via custom endpoints).",
+      "pattern": "Aurora endpoint patterns: cluster endpoint for writes, reader endpoint for general reads, custom endpoints for workload-specific replica groups (BI vs OLTP-read vs reporting). Combine with RDS Proxy for connection pooling on each. Tier replicas by instance class for cost-optimization (e.g., smaller for general reads, larger for analytics).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora endpoints",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Overview.Endpoints.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb007",
+      "scenario": "A team is debating whether to use Aurora Global Database or cross-region RDS read replicas for disaster recovery and multi-region read access.",
+      "question": "Select the TWO statements that correctly describe Aurora Global Database.",
+      "choices": [
+        "Aurora Global Database is restricted to MySQL only; for PostgreSQL multi-region replication, use cross-region RDS read replicas",
+        "Aurora Global Database replicates from primary region to up to 5 secondary regions with typical lag <1 second over AWS backbone (vs cross-region read replicas which use logical replication and can lag minutes). Secondary regions can be promoted to writable in case of regional disaster (managed unplanned failover or planned switchover)",
+        "Cross-region RDS read replicas have lower lag than Aurora Global Database because they use synchronous replication over Direct Connect",
+        "Secondary regions in Aurora Global Database serve READ-ONLY traffic by default; apps in secondary regions can read locally with low latency while writes route to the primary region; supports failover detach for full regional independence",
+        "Aurora Global Database requires manual snapshot copy between regions on a schedule; replication is not real-time; intended for periodic DR rehearsal scenarios"
+      ],
+      "correctMulti": [
+        1,
+        3
+      ],
+      "explanation": "Aurora Global Database:\n\u2022 Primary region + up to 5 SECONDARY regions.\n\u2022 REPLICATION: storage-level replication via AWS backbone; typical lag <1 second.\n\u2022 SECONDARY REGIONS: read-only by default; apps in those regions read locally (low-latency reads).\n\u2022 FAILOVER: managed unplanned failover (RTO <1 minute typical) OR planned switchover (zero data loss). Promote a secondary to primary; old primary becomes secondary if available.\n\u2022 HEADLESS SECONDARY: option to have the secondary region only contain storage replicas (no compute) for cheaper DR posture.\n\u2022 ENGINES: Aurora MySQL AND Aurora PostgreSQL.\n\u2022 WRITE FORWARDING (MySQL): apps in secondary regions can write to primary via the secondary endpoint (request forwarded to primary; useful for read-heavy workloads with occasional writes from same region).\n\nC is wrong (real-time replication, not snapshot-based). D is wrong (supports both engines). E is wrong (cross-region read replicas have asynchronous logical replication, generally HIGHER lag than Aurora Global).",
+      "pattern": "Multi-region database options: Aurora Global Database (managed, low-lag, multi-region read + DR) for Aurora workloads. Cross-region read replicas (RDS) for non-Aurora engines (Oracle, SQL Server). DMS for one-time migration or ongoing replication where Global isn't supported. DynamoDB Global Tables for multi-region active-active NoSQL.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora Global Database",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb008",
+      "scenario": "A team wants RDS database authentication via IAM credentials instead of passwords. They want short-lived tokens, no password rotation, and IAM-based audit.",
+      "question": "Which RDS feature ENABLES IAM-authenticated database access?",
+      "choices": [
+        "AWS Cognito Database Connect \u2014 Cognito User Pools issue short-lived database tokens for federated user access to RDS. The user authenticates with their Cognito identity (SAML/OIDC), and Cognito exchanges that for an RDS-compatible token bound to the user's IAM role attribute",
+        "RDS IAM Database Authentication \u2014 applications request a 15-minute auth token via the RDS GenerateDbAuthToken API (using their IAM credentials); use the token as the database password; no static password stored; CloudTrail logs the token-generation calls; supported on RDS MySQL/PostgreSQL/MariaDB and Aurora MySQL/PostgreSQL",
+        "RDS Secrets Manager-rotation auth \u2014 Secrets Manager rotates the database password every 15 minutes via the configured rotation Lambda; applications fetch the current password from Secrets Manager (cached locally) instead of using static credentials. The 15-minute rotation provides strong credential hygiene without requiring application-side token-generation logic",
+        "AWS IAM Identity Center for databases \u2014 Identity Center extends to RDS with native IAM database principals; users SSO into Identity Center and the resulting session credential is accepted directly as the database password by RDS without requiring any explicit token-generation API call"
+      ],
+      "correct": 1,
+      "explanation": "RDS IAM Database Authentication:\n\u2022 Applications use IAM credentials to call rds:GenerateDbAuthToken (via SDK).\n\u2022 Returns a token (signed URL) valid for 15 minutes.\n\u2022 App uses the token as the password when connecting.\n\u2022 Database checks the token via the rds_iam role's authentication.\n\u2022 PERMISSIONS: IAM identity policy grants rds-db:connect on the specific database resource (specifying user name).\n\u2022 AUDIT: CloudTrail logs every token generation; database logs the connection.\n\u2022 SUPPORTED: RDS MySQL/PostgreSQL/MariaDB, Aurora MySQL/PostgreSQL.\n\u2022 TRADE-OFFS: token generation has a small overhead (use connection pooling like RDS Proxy with IAM auth to amortize); 15-min limit means re-token periodically for long-lived connections.\n\nB, C, D have factual errors. Note that Secrets Manager rotation (B-like) IS a valid alternative \u2014 it rotates DB passwords periodically and apps fetch via Secrets Manager \u2014 different mechanism from IAM auth.",
+      "pattern": "RDS auth options: IAM auth (no password, IAM-controlled, short-lived tokens, broad IAM audit). Secrets Manager-managed password (rotation-managed; app fetches current password). Static password (anti-pattern). For Lambda + Aurora, RDS Proxy with IAM auth is the canonical pattern: Lambda uses IAM, Proxy holds backend password from Secrets Manager.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "RDS IAM database authentication",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.IAMDBAuth.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb009",
+      "scenario": "A team's Aurora MySQL cluster has a 6 TB database. They need a clone of production for QA testing, refreshed weekly. Standard backup-restore takes hours.",
+      "question": "Which Aurora feature CREATES instant clones?",
+      "choices": [
+        "Aurora Database Cloning \u2014 creates a point-in-time clone using copy-on-write at the storage layer; clone creation completes in minutes regardless of database size; clone shares storage with source initially, diverges as writes occur; both source and clone bill for new pages written separately; ideal for test/dev refreshes, schema testing, point-in-time investigations",
+        "Aurora Snapshot-and-Restore with the Fast-Restore option \u2014 fast-restore creates clones in around 30 seconds via parallel block copy across Aurora's distributed storage. Standard for test/dev workflows because each clone is fully isolated from the source and bills as a separate cluster",
+        "Cross-region replication snapshot \u2014 replicate the database to a secondary region via Aurora Global Database, then use the secondary region's cluster as the QA environment. Cross-region replication is fast (sub-second lag) so the QA cluster is always near-current, and isolation is geographic rather than logical",
+        "Aurora Read Replica Detach \u2014 detach a read replica from the cluster and use it as a standalone clone; takes seconds because the replica already has its own instance, and detaching converts it to a writable independent cluster sharing nothing with the original"
+      ],
+      "correct": 0,
+      "explanation": "Aurora Database Cloning:\n\u2022 Clone creation in MINUTES regardless of source size.\n\u2022 COPY-ON-WRITE storage: clone initially shares pages with source; only modified pages (after clone creation) are written to new storage. Cost-efficient for short-lived clones.\n\u2022 CLONE OPERATIONS: writable; independent from source post-creation; can be queried, modified, dropped without affecting source.\n\u2022 USE CASES: dev/test refresh, schema migration testing, query plan analysis, point-in-time investigations.\n\u2022 LIMITS: cloning works within a region; can have multiple clones; clones can themselves be cloned (clone of a clone).\n\nB describes a non-existent operation. C: snapshot-and-restore exists but takes longer than cloning (full block copy). D: cross-region replication is for DR, not clone-on-demand for testing.",
+      "pattern": "Aurora data lifecycle ops: cloning (instant, copy-on-write, test/dev refresh), snapshot-restore (point-in-time recovery, slower), Backtrack (in-place rewind for Aurora MySQL \u2014 reverts cluster to past time without new instance), Aurora Backup (managed backups + AWS Backup integration). Use cloning for environments; snapshots for archival/DR.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora cloning",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Managing.Clone.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb010",
+      "scenario": "A regulated company needs to enforce that ALL RDS instances across their organization are: encrypted at rest with KMS, deployed in private subnets only (no public access), automated backups enabled with 35-day retention.",
+      "question": "Select the TWO controls that together enforce RDS encryption + non-public access + 35-day backup retention org-wide.",
+      "choices": [
+        "Detective Config rules: rds-storage-encrypted, rds-instance-public-access-check, db-instance-backup-enabled with retention parameter \u2014 deployed via Conformance Pack to all accounts",
+        "Configure RDS account-level defaults (encryption, private-subnet, backup) \u2014 RDS has account-level defaults that apply to all new instances",
+        "AWS Trusted Advisor's RDS-Compliance check \u2014 automatically enforces all three requirements org-wide via the Trusted Advisor service-linked role's auto-remediation",
+        "Preventive SCPs denying rds:CreateDBInstance and rds:CreateDBCluster when StorageEncrypted=false, PubliclyAccessible=true, or BackupRetentionPeriod<35",
+        "AWS Backup Audit Manager handling all three controls \u2014 point Audit Manager at the RDS framework and it enforces and reports on all three"
+      ],
+      "explanation": "(D) SCPs are the preventive control denying non-compliant CreateDB calls. (A) Config rules deployed via Conformance Pack provide detective verification. Wrong: (C) Trusted Advisor doesn't have the described auto-remediation feature. (E) Backup Audit Manager covers backup framework but doesn't enforce encryption or public-access controls. (B) RDS doesn't have account-level defaults that apply across instance types as described.",
+      "pattern": "RDS org enforcement = preventive SCP + detective Config rules.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "RDS security best practices",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_BestPractices.Security.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "rdb011",
+      "scenario": "A team needs to perform a major version upgrade of Aurora PostgreSQL (14 \u2192 16) on a 5 TB production database with 99.9% availability SLA. They need a tested upgrade path with rollback capability.",
+      "question": "Which Aurora upgrade approach FITS?",
+      "choices": [
+        "Use AWS DMS with continuous replication from PG14 to a new PG16 cluster, cut over manually \u2014 DMS is required because Aurora doesn't support major version upgrades natively. This is the documented path for Aurora major version migrations: DMS handles the cross-version compatibility issues that an in-place upgrade can't",
+        "Blue/Green Deployment for RDS/Aurora: AWS-managed feature that creates a green copy of the production cluster (via DB cloning), upgrades green to PostgreSQL 16, runs replication from blue (PG14) to green (PG16) using logical replication, lets you test green, then switches over with minimal downtime (typically <1 minute); roll back by re-promoting blue if issues arise",
+        "Aurora snapshot + manual restore to a new cluster on PG16 + cutover via Route 53 DNS \u2014 snapshot-based migration is the only way to upgrade major versions on Aurora because the PG14 storage format isn't directly readable by the PG16 engine; the snapshot restore performs the format conversion",
+        "In-place major version upgrade via the RDS console \u2014 Aurora supports zero-downtime major version upgrades that complete in seconds because the storage layer is engine-version-agnostic. No clone or test cluster needed; the upgrade just swaps the database engine binary while keeping storage intact"
+      ],
+      "correct": 1,
+      "explanation": "RDS/Aurora Blue/Green Deployments (GA 2023):\n\u2022 Managed mechanism for low-downtime upgrades and major changes.\n\u2022 CREATE GREEN: AWS clones the cluster (copy-on-write), upgrades green to target version (engine version, parameter group, etc.).\n\u2022 REPLICATION: blue \u2192 green via logical replication (PostgreSQL native logical decoding); changes in production replay to green.\n\u2022 TEST: green is queryable; verify schemas, indexes, data, application compatibility.\n\u2022 SWITCHOVER: AWS pauses writes briefly on blue, drains pending replication, switches endpoint DNS, resumes on green. Typically <1 minute downtime.\n\u2022 ROLLBACK: if issues post-switch, can re-promote blue (manual rollback flow).\n\u2022 SUPPORTED: RDS MySQL/MariaDB/PostgreSQL, Aurora MySQL/PostgreSQL.\n\nB: in-place major upgrades exist but have significant downtime and aren't the safe production approach. C: snapshot-restore is older/manual; Blue/Green automates this. D: DMS works but is more complex than Blue/Green.",
+      "pattern": "Major version upgrades: Blue/Green Deployment (managed, tested, low-downtime, rollback-able) for production. In-place upgrades for non-prod or low-risk minor versions. DMS continuous replication for cross-engine migrations (Oracle \u2192 PG, etc.). Always: backup before, test green thoroughly, plan rollback.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "RDS Blue/Green Deployments",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/blue-green-deployments-overview.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb012",
+      "scenario": "A team's RDS PostgreSQL has a 200 GB transaction log that won't shrink. They've vacuumed but the log files persist. The cluster is running out of disk.",
+      "question": "What is LIKELY the cause and the FIX?",
+      "choices": [
+        "WAL files always grow indefinitely on RDS PostgreSQL because RDS retains all WAL for the duration of the backup retention period; the only fix is to increase the storage volume periodically as WAL accumulates, which is expected behavior for any PostgreSQL deployment",
+        "RDS PostgreSQL must be restarted weekly to clear transaction logs; this is normal operational maintenance and the cluster has been running too long without one. Schedule a weekly restart via Maintenance Window to keep the WAL/log range consistent and PITR functional",
+        "RDS auto-vacuum is disabled by default \u2014 enable it via the parameter group to reclaim WAL space and bloat. The DBA's PITR attempts are failing because the WAL hasn't been vacuumed, leaving the recovery target outside the available log range; enabling auto-vacuum restores normal PITR operation",
+        "Aurora Backtrack rewinds the cluster to a point in time within the backtrack window without restoring from backup \u2014 fast for recovering from logical errors. PITR via snapshot restore creates a new cluster (slower, but works beyond backtrack window)"
+      ],
+      "correct": 3,
+      "explanation": "PostgreSQL WAL retention causes:\n\u2022 REPLICATION SLOTS: most common cause. Logical or physical replication slots hold WAL until the consumer ACKs. If the consumer (subscriber, DMS task, Aurora Global secondary, etc.) is down or lagging, WAL accumulates indefinitely.\n\u2022 Check: SELECT * FROM pg_replication_slots \u2014 look at slot_name, active, restart_lsn (last LSN slot needs).\n\u2022 Fix: drop unused slots (SELECT pg_drop_replication_slot('slot_name')); fix slow consumer; set max_slot_wal_keep_size to limit retention.\n\u2022 OTHER causes: long-running transactions hold WAL; high churn writes outpacing checkpoints.\n\u2022 AUTO VACUUM: handles dead tuples in tables, NOT WAL retention.\n\nB: auto-vacuum is enabled by default and addresses tables, not WAL. C is wrong (WAL is bounded normally). D is wrong (no need to restart).",
+      "pattern": "PostgreSQL/Aurora storage growth diagnostics: check pg_replication_slots (orphaned slots holding WAL), pg_stat_activity (long transactions), pg_stat_user_tables (dead tuples needing vacuum), checkpoint frequency. RDS Performance Insights and CloudWatch metrics highlight these. For Aurora, use Performance Insights db_load profiling.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Managing PostgreSQL replication slots",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_PostgreSQL.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb013",
+      "scenario": "A data engineering team needs a managed PostgreSQL with built-in vector storage for an embedding-based search application. They want pgvector support, scalable, with HA.",
+      "question": "Which AWS option FITS?",
+      "choices": [
+        "Amazon Neptune with vector graphs \u2014 Neptune's property graph model includes vector embedding support for similarity search via the openCypher MATCH ... USING VECTOR clause, suitable for workloads that need both graph traversal and vector lookup",
+        "Amazon DynamoDB with Vector GSI \u2014 DynamoDB has native vector support via Vector Global Secondary Indexes for similarity search at any scale, making it the AWS-managed alternative when you need both relational-style queries and embedding-based retrieval in one store",
+        "RDS Performance Insights provides DB-level performance monitoring with wait-event analysis (top SQL by wait class, blocking sessions). It complements CloudWatch metrics, which are infra-level only, and shows the actual SQL causing the load",
+        "Amazon RDS Pure Vector \u2014 purpose-built vector database service from AWS, replaces pgvector with a managed pure-vector engine that scales independently of the relational store and integrates with Bedrock Knowledge Bases natively"
+      ],
+      "correct": 2,
+      "explanation": "Vector storage on AWS managed databases:\n\u2022 AURORA POSTGRESQL + pgvector: pgvector extension (open-source PostgreSQL ext) supported in Aurora and RDS PostgreSQL. Stores vectors as a vector type; supports L2 distance, cosine, inner product; HNSW and IVF indexes for ANN.\n\u2022 OPENSEARCH SERVICE k-NN: alternative dedicated vector search engine. Better for very-large vector indexes, fast ANN, hybrid search (text + vector).\n\u2022 MEMORYDB FOR REDIS with vector search: Redis-based; in-memory; very-low-latency; vector similarity search.\n\u2022 AMAZON KENDRA: enterprise search with semantic; managed; less flexible than custom pgvector/OpenSearch but easier.\n\u2022 BEDROCK KNOWLEDGE BASES: managed vector store + RAG; abstracts away pgvector/OpenSearch underneath.\n\u2022 PINECONE/WEAVIATE/CHROMA: third-party.\n\nB: DynamoDB doesn't have native Vector GSIs. C: there's no 'RDS Pure Vector'. D: Neptune is a graph database, not a vector store.",
+      "pattern": "Vector storage decision: Aurora/RDS PostgreSQL + pgvector (relational + vector, single store, simpler ops). OpenSearch k-NN (large-scale vector search, hybrid text+vector). MemoryDB Redis (in-memory, lowest latency). Bedrock Knowledge Bases (managed RAG abstraction). Choose by vector index size, query latency budget, hybrid needs.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora PostgreSQL pgvector",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraPostgreSQL.VectorDB.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb014",
+      "scenario": "An RDS PostgreSQL instance is at db.r6g.4xlarge. The team sees high CPU during peak hours. They want to investigate which queries are most expensive and what to tune.",
+      "question": "Select the TWO AWS features that together provide deep RDS performance diagnostics.",
+      "choices": [
+        "Amazon CloudWatch alarms on RDS metrics (CPUUtilization, DatabaseConnections, ReadLatency, WriteLatency) \u2014 alarm thresholds notify the team when key indicators exceed normal ranges",
+        "Amazon RDS Performance Insights \u2014 managed dashboard with DB Load (Average Active Sessions) broken down by wait event, top SQL by load, query plan visualization for top SQL",
+        "RDS Database Activity Streams (DAS) \u2014 captures every query and publishes to Kinesis for ad-hoc analysis of expensive queries",
+        "Amazon CloudWatch RDS Logs \u2014 Logs Insights queries over the slow-query log identify expensive queries with execution time and frequency analysis",
+        "AWS X-Ray service map for RDS \u2014 X-Ray traces every database query and produces a service-level breakdown of which queries consume most CPU"
+      ],
+      "explanation": "(B) Performance Insights provides the deep query-level diagnostics with wait-event analysis. (A) CloudWatch alarms on standard RDS metrics provide the notification layer. Together they cover dashboarding + alerting. Wrong: (C) DAS is for security/compliance audit, not performance diagnostics. (E) X-Ray traces traces application-layer requests, not query-level RDS performance. (D) Slow-query log is useful but not the primary performance diagnostics tool.",
+      "pattern": "RDS performance diagnostics = Performance Insights (deep) + CloudWatch alarms (alerting).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon RDS Performance Insights",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_PerfInsights.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "rdb015",
+      "scenario": "A team is building a multi-tenant SaaS application. Each tenant gets isolated data. They debate: separate database per tenant vs shared database with tenant_id row separation.",
+      "question": "Which database approach FITS each isolation level?",
+      "choices": [
+        "Use Amazon Cognito for tenant isolation \u2014 Cognito's tenant-aware feature automatically partitions database queries by tenant via the JWT claim, with the tenant_id injected as a query predicate before the SQL reaches the database. The application and database remain tenant-unaware",
+        "Always use the silo model (one Aurora cluster per tenant) \u2014 shared databases create cross-tenant data-leakage risk that fails most enterprise SOC2/HIPAA audits. AWS guidance for regulated SaaS is silo-only, with the per-cluster cost offset by smaller per-tenant instance sizing",
+        "Use only the shared model \u2014 separate databases per tenant doesn't scale beyond a few dozen tenants and is not the AWS-recommended pattern for SaaS workloads. The shared model with tenant_id row separation is the only architecture that scales to thousands of tenants while remaining cost-efficient on AWS managed databases",
+        "Multi-tenancy patterns: SHARED database with tenant_id row separation is cheapest and scales simply but requires application-level enforcement and harder per-tenant performance isolation; SILO (one cluster per tenant) gives strongest isolation and per-tenant tunability at highest cost; POOL (shared cluster, separate schemas/databases) is the middle ground. Choose based on isolation requirements and tenant count"
+      ],
+      "correct": 3,
+      "explanation": "SaaS multi-tenancy database patterns (AWS recommendations / SaaS Lens):\n\u2022 SHARED (Pool, Bridge, Database-per-tenant): all tenants share infrastructure with logical separation. Cheapest, simplest scale, but isolation depends on application correctness.\n  - ROW-LEVEL: tenant_id column; most efficient.\n  - SCHEMA-PER-TENANT: separate PostgreSQL schemas per tenant; better isolation, more management.\n  - DATABASE-PER-TENANT: separate logical databases in shared instance; even better isolation; instance-level limits.\n\u2022 SILO (instance-per-tenant): each tenant gets dedicated Aurora cluster or RDS instance. Highest isolation. Per-tenant performance, encryption keys, IAM, backups, region. Cost scales linearly. Aurora Serverless v2 makes silo affordable for tenants with light load.\n\u2022 HYBRID: pool small tenants, silo enterprise tenants.\n\nA describes the spectrum correctly. B and C are over-restrictive. D is fabricated.",
+      "pattern": "SaaS isolation tiers: pool (cheapest, app-enforced) \u2192 bridge (separate schemas/databases in shared instance) \u2192 silo (separate instance per tenant, max isolation). Choose by: tenant count (high \u2192 pool), regulatory needs (high \u2192 silo), per-tenant SLA differences (silo if differentiated). Aurora Serverless v2 + RDS Proxy makes silo more affordable.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "SaaS multi-tenant data partitioning",
+          "url": "https://docs.aws.amazon.com/wellarchitected/latest/saas-lens/data-partitioning.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb016",
+      "scenario": "A team's Aurora cluster is incurring high storage cost from full backups. They want to optimize backup cost while keeping point-in-time recovery (PITR).",
+      "question": "Which Aurora backup features OPTIMIZE cost?",
+      "choices": [
+        "Enable Aurora's BackupCompression feature in the cluster parameter group for around 70% reduction in backup storage. The feature compresses snapshot blocks at write time using zstd, reducing both backup storage cost and cross-region copy bandwidth significantly",
+        "Aurora storage cost can be reduced by setting BackupRetentionPeriod=0 to disable automated backups entirely \u2014 Aurora's storage replication itself provides durability, so explicit backups are redundant for most workloads. PITR is then unavailable but durability is unaffected, which is acceptable for non-critical clusters",
+        "Aurora's automated backups are continuous (storage-level, copy-on-write) and provide PITR up to 35 days at no separate storage charge \u2014 backup storage cost is part of Aurora's storage pricing. For longer retention or compliance archival, take manual snapshots periodically; cross-region snapshot copy for DR. AWS Backup for cross-account governance + retention policy. Aurora's built-in PITR is essentially free in steady state",
+        "Use Aurora Serverless v1 \u2014 Serverless v1 has free unlimited backups regardless of retention because the storage layer's continuous-backup design treats backups as a side-effect of the underlying storage replication, with no separate billing line"
+      ],
+      "correct": 2,
+      "explanation": "Aurora backup model:\n\u2022 AUTOMATED CONTINUOUS BACKUPS: storage-level via copy-on-write at the storage layer. PITR within retention period (up to 35 days). NO SEPARATE BACKUP STORAGE CHARGE in steady state \u2014 included in Aurora storage pricing.\n\u2022 MANUAL SNAPSHOTS: explicit point-in-time copies; pay for storage per GB-month; persist after cluster deletion (until manually deleted). Use for archival, compliance, point-in-time references.\n\u2022 AWS BACKUP integration: manages snapshot schedule, retention, cross-account copies, cross-region copies, vault locking.\n\u2022 EXPORT TO S3: snapshot can be exported to S3 in Parquet for long-term archival or analytics; S3 storage cheaper for old backups you rarely restore.\n\u2022 CROSS-REGION COPY: for DR.\n\nB: BackupRetentionPeriod=0 isn't supported (and would lose PITR). C is fabricated. D: Serverless v1 backups follow the same model.",
+      "pattern": "Aurora backup strategy: automated continuous (free PITR up to 35d) + occasional manual snapshots for compliance + AWS Backup for org-wide retention/cross-region/vault locking + S3 export for long-term archival in Parquet. Track via Backup Audit Manager. For RDS (non-Aurora), automated backups have separate billing tiers.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Aurora backups and restore",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Managing.Backups.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb017",
+      "scenario": "A team uses RDS PostgreSQL. They need to grant a third-party analytics tool read-only access to specific tables, audit every query, and revoke access cleanly when the engagement ends.",
+      "question": "Select the TWO security controls that FIT this requirement.",
+      "choices": [
+        "RDS Database Activity Streams (DAS) \u2014 captures EVERY database operation in near-real-time, encrypted, sent to Kinesis Data Streams; analytics tools read from Kinesis or downstream pipeline; complies with audit requirements without database-side performance impact",
+        "Create a dedicated PostgreSQL role for the third party with GRANT SELECT ON specific tables; rotate password via Secrets Manager OR use IAM database authentication for revocable access without static credentials; restrict via security group to known IP/VPC; pg_audit extension or RDS Database Activity Streams for query audit",
+        "Use RDS read replicas dedicated to the third party \u2014 replicas have automatic per-connection audit and don't need additional security controls",
+        "Configure the third party as an IAM user in your AWS account with rds-db:Connect permission \u2014 IAM users provide cleaner audit than database roles",
+        "Disable VACUUM and ANALYZE during third-party access windows to prevent performance impact on production queries"
+      ],
+      "correctMulti": [
+        0,
+        1
+      ],
+      "explanation": "Third-party access patterns:\n\u2022 A: PostgreSQL role-based access. Dedicated role with grants only on permitted tables. Rotate via Secrets Manager (managed rotation), or use IAM auth for token-based revocable access. Network: SG limits inbound to known IPs/VPCs/PrivateLink endpoint. Audit: pg_audit extension or DAS.\n\u2022 B: Database Activity Streams (DAS). Captures all database operations in near-real-time. Streams to Kinesis encrypted with KMS. Use case: regulatory audit, third-party access logging. Performance impact minimal.\n\nC: IAM users with rds-db:connect is fine for AWS-side audit BUT the question asks for query-level audit, which requires DAS or pg_audit. D is fabricated. E damages production performance unnecessarily.",
+      "pattern": "Third-party RDS access: dedicated role + minimal grants + IAM auth or Secrets Manager rotation + network restriction (SG, PrivateLink) + audit (DAS or pg_audit) + revoke at engagement end (drop role, rotate). Document via Audit Manager. Same pattern for any externalized access (auditors, partners, vendors).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "RDS Database Activity Streams",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/DBActivityStreams.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb018",
+      "scenario": "A team is migrating from a self-managed PostgreSQL on EC2 to Aurora PostgreSQL. They want minimal downtime: production must remain writable during migration, with cutover under 5 minutes.",
+      "question": "Which approach FITS the low-downtime migration?",
+      "choices": [
+        "AWS Application Migration Service (MGN) \u2014 MGN handles database migration as part of its server migration capability; the agent on the EC2 PostgreSQL host replicates the entire OS+disk state to AWS, where MGN converts it to a managed Aurora PostgreSQL cluster as the target, with zero downtime cutover",
+        "Use pg_dump + pg_restore manually with a VPN connection during a maintenance window \u2014 DMS is unnecessary overhead for PostgreSQL-to-PostgreSQL migration since both endpoints share the same logical format. A 2-3 hour planned outage with pg_dump/restore is simpler than maintaining a DMS task",
+        "AWS DMS continuous replication (full load + CDC): start full load from EC2 PG to Aurora PG; once full load completes, DMS continues replicating ongoing changes via PostgreSQL logical replication slot; verify Aurora data integrity; at cutover, stop EC2 writes briefly, drain CDC, switch app DNS to Aurora, resume writes; total downtime <5 min when planned",
+        "RDS Database Migration via snapshot \u2014 restore an EC2-instance disk snapshot directly into Aurora PG; Aurora natively imports the EBS snapshot into its storage layer, performing the format conversion as part of the restore. Zero downtime because the source EC2 keeps running until the Aurora restore completes"
+      ],
+      "correct": 2,
+      "explanation": "Low-downtime PG migration via DMS:\n\u2022 PHASE 1: SCT analysis (for homogeneous PG-to-PG, mostly schema-compatibility check; rarely needed if same major version).\n\u2022 PHASE 2: DMS task with full load + CDC. Full load reads via SELECT, writes to Aurora PG. CDC reads from source PG's logical replication slot.\n\u2022 PHASE 3: post-full-load, CDC keeps Aurora current with EC2 source via continuous replication (latency seconds-to-minutes).\n\u2022 PHASE 4: validation. AWS DMS data validation feature confirms row counts and content match.\n\u2022 PHASE 5: cutover. Stop EC2 writes (or set source read-only). Drain remaining CDC. Switch app DNS or connection string to Aurora endpoint. Resume writes on Aurora. <5 min downtime.\n\u2022 ALTERNATIVE: PostgreSQL native logical replication (publisher on EC2 PG, subscriber on Aurora PG) \u2014 works but DMS provides more management features.\n\nB describes a fabricated capability. C: MGN is for server migration, not in-place DB migration. D works but is high-downtime.",
+      "pattern": "DB migration playbook: SCT (heterogeneous) + DMS (data + CDC). Validate data integrity. Plan cutover window with rollback. Test on copy of prod first. For PG-to-PG, native logical replication is also valid; DMS is broader and managed. For Aurora, also consider Aurora-from-S3-snapshot import for fast bulk load.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DMS continuous replication",
+          "url": "https://docs.aws.amazon.com/dms/latest/userguide/CHAP_Task.CDC.html"
+        }
+      ]
+    },
+    {
+      "id": "rdb019",
+      "scenario": "A high-traffic Lambda function backed by Aurora PostgreSQL is suffering connection-establishment overhead \u2014 at burst times, hundreds of concurrent Lambda invocations each attempt to open a fresh database connection, exhausting the cluster's connection limit and adding 50-100ms of TLS+auth handshake to every cold invocation. The team needs to reduce per-invocation connection cost without rearchitecting the Lambda model.",
+      "question": "Select the TWO mechanisms that together reduce Lambda \u2192 Aurora connection-overhead latency.",
+      "choices": [
+        "Enable RDS Connection Acceleration in the cluster parameter group \u2014 accelerates TCP handshake and TLS negotiation by approximately 10x via a managed connection-acceleration layer",
+        "Application-level connection pooling within each Lambda execution environment (e.g., HikariCP in Java, persistent psycopg2 connections in Python) \u2014 keeps connections alive across warm invocations to amortize handshake cost",
+        "RDS Proxy for connection pooling \u2014 manages backend connections; clients get pseudo-connections that are reused across Lambda invocations, eliminating per-invocation TLS+auth handshake overhead",
+        "Increase RDS PostgreSQL max_connections to 10000 \u2014 at this level PostgreSQL pre-allocates the connection slots, eliminating connection establishment latency",
+        "Switch to RDS PostgreSQL Multi-AZ \u2014 Multi-AZ instances have built-in connection caching that eliminates connection overhead via the synchronous replica boundary"
+      ],
+      "explanation": "(C) RDS Proxy is the canonical managed connection-pooler answer. (B) Application-level pooling within a warm Lambda environment provides the in-memory pool that Proxy doesn't replace \u2014 they layer for maximum benefit. Wrong: (A) 'RDS Connection Acceleration' is not a real feature. (D) Pre-allocating max_connections doesn't reduce per-connection establishment cost from the client side. (E) Multi-AZ has no built-in connection caching.",
+      "pattern": "Lambda + Aurora connection overhead = RDS Proxy (managed pool) + app-level pool (warm-environment cache).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "RDS Proxy connection pooling",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "rdb020",
+      "scenario": "An RDS for SQL Server (Enterprise edition) instance is licensed under BYOL. The team wants to know how Multi-AZ and read replicas affect license usage.",
+      "question": "What is CORRECT about RDS for SQL Server licensing?",
+      "choices": [
+        "BYOL on RDS for SQL Server requires you to provide compatible Microsoft licenses (with active Software Assurance for License Mobility) for EVERY instance \u2014 primary, Multi-AZ standby, AND each read replica. Microsoft treats Multi-AZ standbys and replicas as separate licensable instances, so the BYOL inventory must cover all of them. License-Included pricing avoids this and bundles the license into per-hour cost",
+        "RDS for SQL Server only supports License-Included; BYOL is restricted to EC2-based deployments because Microsoft's Mobility Through Software Assurance terms exclude AWS managed RDBMS services. Workloads needing BYOL must self-manage on EC2",
+        "BYOL on RDS for SQL Server covers the primary only; Multi-AZ standbys and read replicas are licensed automatically by AWS at no charge because AWS holds a fleet license that covers customer secondary instances under the License Mobility through Software Assurance program",
+        "BYOL on RDS for SQL Server requires NO additional licensing for Multi-AZ standbys or read replicas \u2014 they are covered under the primary instance license at no charge under Microsoft's failover-rights provision, which exempts standby and replica instances from separate license requirements"
+      ],
+      "correct": 0,
+      "explanation": "RDS for SQL Server BYOL: customer provides Microsoft licenses (with active Software Assurance for License Mobility) for every licensable instance \u2014 primary, Multi-AZ standby, AND each read replica. Microsoft treats each as a separately licensed instance. License-Included pricing avoids the per-instance license tracking by bundling the license into the per-hour rate. Choice B fabricates a 'fleet license' that doesn't exist. Choice C is wrong \u2014 BYOL is supported on RDS for SQL Server. Choice D fabricates a 'failover-rights provision' that doesn't apply to AWS-managed standbys/replicas.",
+      "pattern": "SQL Server on AWS: RDS for SQL Server (license-included or BYOL; managed). RDS Custom for SQL Server (root access, complex licensing). EC2-based SQL Server (full control, manual ops). Babelfish for Aurora PostgreSQL (license avoidance via T-SQL translation, partial compat). License Manager + Migration Hub for tracking.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "RDS for SQL Server licensing",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_SQLServer.html"
+        }
+      ]
+    }
+  ]
+}

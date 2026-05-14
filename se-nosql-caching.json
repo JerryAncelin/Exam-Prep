@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "NoSQL & Caching",
+    "id": "nosql-caching",
+    "difficulty": "expert",
+    "description": "DynamoDB, ElastiCache, MemoryDB, DAX. Key-value, document, in-memory, and caching patterns at scale."
+  },
+  "questions": [
+    {
+      "id": "nsql001",
+      "scenario": "A team is designing DynamoDB tables for a high-traffic application. They need to choose capacity mode (on-demand vs provisioned) for each table.",
+      "question": "Which guidance is CORRECT about DynamoDB capacity modes?",
+      "choices": [
+        "On-demand is always cheaper than provisioned because AWS bills only actual usage; provisioned mode forces over-provisioning to handle peak burst, leaving most of the committed RCU/WCU unused. Modern best practice is on-demand for any non-pathological workload",
+        "Provisioned is required for tables with Global Secondary Indexes; on-demand mode doesn't support GSIs because the index capacity is tied to the base table's RCU/WCU dimensions, which on-demand mode doesn't expose. Workloads needing GSI must use provisioned",
+        "ON-DEMAND: pay per request, auto-scales instantly, no capacity planning, ~7x per-request cost vs provisioned at steady high load. PROVISIONED: pay per RCU/WCU/hour, must size, supports auto-scaling and Reserved Capacity discounts, cheaper for predictable load. Switch between modes once per 24h",
+        "On-demand and provisioned have identical pricing per request when measured at steady-state utilization; the only practical difference is the billing dimension shown on invoices and the way auto-scaling reacts to traffic. Choose either based on team preference for billing predictability"
+      ],
+      "correct": 2,
+      "explanation": "DynamoDB capacity modes:\n\u2022 ON-DEMAND: pay per actual request (Read Request Unit / Write Request Unit). No capacity planning. Scales instantly to spikes (subject to per-table partition limits \u2014 3000 RCU / 1000 WCU per partition). ~7x more expensive per request than provisioned RCU/WCU.\n\u2022 PROVISIONED: pay per RCU/WCU per hour reserved (whether used or not). Set capacity directly or enable auto-scaling. Reserved Capacity (1- or 3-year commit) gives ~50% discount.\n\u2022 SWITCHING: can switch capacity mode once per 24 hours.\n\u2022 PARTITION SCALING: both modes use the same partitioning model; capacity per partition has limits regardless of mode (avoid hot partitions).\n\u2022 GSI: both modes support GSIs; GSI has its own capacity (provisioned) or uses on-demand if table is on-demand.\n\nB is wrong (on-demand expensive at steady load). C is wrong (both support GSI). D is wrong (very different pricing).",
+      "pattern": "DynamoDB capacity decision: on-demand for unpredictable/new/small. Provisioned + auto-scaling for predictable production with optimization. Reserved Capacity for steady commit. Always: design for even partition distribution (avoid hot keys); monitor consumed capacity; set CloudWatch alarms on throttling.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB capacity modes",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadWriteCapacityMode.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql002",
+      "scenario": "A team's DynamoDB table has 10 TB and 100,000 reads/sec. They notice some partitions are throttled while others are idle. They learn they have a hot partition.",
+      "question": "Which design strategies AVOID hot partitions?",
+      "choices": [
+        "Increase the table's RCU/WCU to a very high value \u2014 this distributes capacity more evenly across partitions because DynamoDB allocates partition capacity proportionally to provisioned throughput. At sufficient capacity, hot partition behavior is masked by the available headroom on each underlying partition",
+        "Choose a HIGH-CARDINALITY partition key that distributes load evenly across all partitions. Use composite keys (partition + sort) for query patterns. For hot keys, add a write shard suffix (e.g., user#42#shard1..N) to spread writes across partitions",
+        "Use DynamoDB Streams to detect hot partitions; a Lambda consuming the stream re-shards data automatically by reading the access pattern and rewriting items to a new partition key scheme that distributes the load more evenly across the table",
+        "DynamoDB hot partitions are automatically rebalanced by AWS within 60 seconds via the adaptive capacity feature, which detects and redistributes throughput at the partition level. No design adjustment is needed; the service handles the imbalance transparently"
+      ],
+      "correct": 1,
+      "explanation": "Hot partition prevention:\n\u2022 PARTITION KEY DESIGN: high cardinality (millions of distinct values) AND uniform access. Bad: country (only ~200 values, US-skewed). Good: user_id, order_id, session_id.\n\u2022 TIME-SERIES: avoid yyyy-mm-dd alone as partition key (writes today all hit one partition). Use composite (yyyy-mm-dd#device_id) or sharded suffix (yyyy-mm-dd#shard_0..9, distribute writes via random shard).\n\u2022 WRITE SHARDING: for inherently hot keys (e.g., 'global counter'), append random suffix at write (counter#0..9), aggregate at read across all shards.\n\u2022 ADAPTIVE CAPACITY: DynamoDB redistributes capacity from idle to hot partitions automatically (since 2018), but limits exist.\n\u2022 ON-DEMAND: tries to scale partitions for spikes; not a substitute for good key design.\n\nB is partially true (adaptive capacity helps) but doesn't replace good design. C: high RCU doesn't help if all on one partition. D: Streams aren't for re-sharding.",
+      "pattern": "DynamoDB partition design: high-cardinality partition keys, even access distribution, sort keys for one-to-many. For hot patterns: write sharding, time-bucketing. Monitor: CloudWatch metrics, DynamoDB Contributor Insights (top accessed items). Adaptive capacity helps but isn't a substitute for good design.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB partition key best practices",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-design.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql003",
+      "scenario": "A team needs to add caching in front of DynamoDB to reduce read latency from milliseconds to microseconds. They want a managed solution that integrates with the DynamoDB SDK transparently.",
+      "question": "Which AWS service is PURPOSE-BUILT for DynamoDB caching?",
+      "choices": [
+        "Amazon CloudFront with the DynamoDB origin \u2014 CloudFront caches DynamoDB responses at edge for global low-latency reads. Each table is exposed via a VPC origin that CloudFront fronts, with cache behaviors configured per partition key range to optimize hit rate",
+        "Amazon API Gateway response caching \u2014 Gateway's per-stage response cache eliminates DynamoDB read overhead for cached endpoints by serving the response directly from the Gateway cache layer. Configurable TTL and cache key per method, with manual cache invalidation via the Flush Cache API",
+        "Amazon DynamoDB Accelerator (DAX) \u2014 managed in-memory cluster designed for DynamoDB; client-side SDK transparently routes through DAX; reduces read latency from single-digit ms to microseconds; supports both item cache (per-key) and query cache (per-query result); cache invalidation on table writes through DAX maintains consistency; multi-AZ with replicas",
+        "Amazon ElastiCache for Redis \u2014 in-memory cache; manually integrate by writing-through and reading-through Redis from your application code; cache invalidation managed by application logic on every DynamoDB write. The application owns consistency between Redis and DynamoDB and must handle stale-cache scenarios"
+      ],
+      "correct": 2,
+      "explanation": "DynamoDB Accelerator (DAX):\n\u2022 Managed in-memory cluster purpose-built for DynamoDB.\n\u2022 SDK INTEGRATION: applications use the DAX client (e.g., `dynamodb-dax-java-client`) which is a drop-in replacement for the standard DynamoDB client \u2014 no code changes to query logic.\n\u2022 ITEM CACHE: caches GetItem/BatchGetItem responses keyed by primary key.\n\u2022 QUERY CACHE: caches Query/Scan results keyed by query parameters.\n\u2022 WRITES through DAX: DAX writes to DynamoDB and invalidates relevant cache entries; reads-after-write are consistent if read through DAX.\n\u2022 MULTI-AZ: clusters span AZs with replicas for HA.\n\u2022 LATENCY: microseconds for cache hits.\n\u2022 Use case: read-heavy workloads on DynamoDB; reads dominated by hot items.\n\nB: Redis works but requires explicit caching code (more flexible but more work). C: CloudFront isn't typically used in front of DynamoDB API. D: API Gateway caching is at API endpoint level, not DynamoDB.",
+      "pattern": "DynamoDB caching: DAX (managed, transparent SDK integration, item + query cache). ElastiCache Redis when you need cache logic flexibility, mixed-source caching, or non-DynamoDB workloads. API Gateway cache for HTTP-API-level caching. Eviction strategy: TTL + on-write invalidation (DAX handles).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon DynamoDB Accelerator (DAX)",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DAX.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql004",
+      "scenario": "A team needs an in-memory cache cluster with: durability (cluster failure shouldn't lose data), Redis API compatibility, multi-AZ HA, and microsecond latency.",
+      "question": "Which AWS service FITS \u2014 durability + Redis + low latency?",
+      "choices": [
+        "Both A and B are valid Redis-compatible: MemoryDB for durable primary in-memory database (writes to transaction log); ElastiCache for non-durable cache (faster writes, lower cost, but data-loss risk on catastrophic failure)",
+        "Amazon MemoryDB for Redis \u2014 Redis-compatible, durable (uses a multi-AZ transaction log for data durability), microsecond reads / single-digit ms writes, built-in HA with automatic failover; positioned as a primary database that's also a cache vs ElastiCache (which is cache-only). Use MemoryDB when your in-memory data is the system of record",
+        "Amazon ElastiCache for Redis \u2014 Redis-compatible, multi-AZ available, but data is non-durable in catastrophic failure; appropriate for cache-only use cases, not primary-database in-memory storage",
+        "Amazon DynamoDB with the InMemoryCache flag enabled \u2014 transforms DynamoDB into an in-memory Redis-compatible cluster \u2014 this is the canonical AWS pattern for the use case and aligns with the Well-Architected Framework's operational excellence pillar"
+      ],
+      "correct": 0,
+      "explanation": "MemoryDB vs ElastiCache for Redis:\n\u2022 ELASTICACHE FOR REDIS: managed Redis (or Memcached) cache. In-memory only (with optional snapshots to S3). Data CAN be lost on catastrophic failure. Multi-AZ improves availability but isn't durable storage. Best for: traditional cache-aside, session store, leaderboards, real-time analytics, pub/sub.\n\u2022 MEMORYDB FOR REDIS: managed Redis with DURABILITY. Writes commit to multi-AZ TRANSACTION LOG before ACK. Survives node and AZ failures with no data loss. Microsecond reads, single-digit ms writes. Best for: in-memory PRIMARY database (use Redis structures as the source of truth), with durability requirements.\n\u2022 POSITIONING: MemoryDB is for cases where Redis is your primary database, not a cache. ElastiCache is for cache.\n\nA describes MemoryDB. B describes ElastiCache. C is the unified correct answer. D is fabricated.",
+      "pattern": "Redis on AWS: ElastiCache (cache, fast, non-durable) vs MemoryDB (primary, durable, slightly slower writes). Choose by data importance: if losing data is OK (recompute from source), ElastiCache. If data is system-of-record, MemoryDB. Both Redis-compatible. ElastiCache also has Memcached engine for simpler use cases.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "MemoryDB vs ElastiCache",
+          "url": "https://docs.aws.amazon.com/memorydb/latest/devguide/what-is-memorydb-for-redis.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql005",
+      "scenario": "A DynamoDB table needs cross-region replication for global active-active reads and writes. Apps in us-east-1 and eu-west-1 should be able to write to a local table; changes propagate.",
+      "question": "Which DynamoDB feature ENABLES global active-active?",
+      "choices": [
+        "DynamoDB Streams + Lambda + cross-region SDK calls \u2014 manual cross-region replication via custom Lambda; the AWS-recommended pattern for active-active",
+        "DynamoDB Cross-Region Backup \u2014 periodic snapshot replication to a secondary region; active-passive only; not active-active",
+        "DynamoDB Global Tables \u2014 replicated tables across multiple regions; each replica is fully writable; changes propagate via DynamoDB Streams + AWS-managed replication (typical lag <1 second); last-writer-wins conflict resolution based on timestamps; active-active without app-side coordination; supports up to N regions",
+        "Use AWS Backup with DynamoDB cross-region \u2014 Backup-replicated tables are bidirectionally consistent, providing active-active semantics \u2014 this is the canonical AWS pattern for the use case and aligns with the Well-Architected Framework's operational excellence pillar"
+      ],
+      "correct": 2,
+      "explanation": "DynamoDB Global Tables:\n\u2022 Replicas across multiple regions, each writable (active-active).\n\u2022 REPLICATION: changes propagate via DynamoDB Streams + AWS-managed replication; lag <1 second typical.\n\u2022 CONFLICT RESOLUTION: last-writer-wins based on timestamps; if two writes to the same key happen concurrently, the one with higher timestamp wins.\n\u2022 LATENCY: writes commit locally first; remote regions converge.\n\u2022 USE CASES: globally distributed apps with regional read+write (consumer apps, gaming, IoT, multi-region DR).\n\u2022 REQUIREMENTS: tables must have DynamoDB Streams enabled; auto-scaling or on-demand mode.\n\u2022 REGIONS: add/remove replicas dynamically.\n\nB: Backup is for DR (point-in-time recovery), not active-active replication. C: manual is the pre-Global-Tables pattern; Global Tables replaces it. D: Backup doesn't provide active-active.",
+      "pattern": "Multi-region DynamoDB: Global Tables for active-active. For specific lag/conflict requirements, native Global Tables suffice in most cases. Combine with DynamoDB Streams for app-side reactions to changes. PITR + Global Tables together cover DR and multi-region. For near-real-time replication to other DBs (Redshift, OpenSearch), zero-ETL integrations.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB Global Tables",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GlobalTables.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql006",
+      "scenario": "A team's DynamoDB query cost is high. They notice queries scan full tables when filtering by non-key attributes. They need to query by user_id (partition key), date range (sort key range), AND status (filter).",
+      "question": "Select the TWO DynamoDB index types that fit the team's two attribute-based query patterns (additional sort orderings on existing partition vs entirely new access pattern).",
+      "choices": [
+        "Multiple primary keys on the table \u2014 DynamoDB supports up to 5 primary keys per table, each providing its own access pattern",
+        "DynamoDB Stream-based reverse index \u2014 Lambda processes the stream and writes a denormalized inverse mapping, providing query support for any attribute pattern",
+        "Sparse GSI \u2014 auto-detects which attributes need indexing and creates the appropriate index automatically based on query patterns",
+        "Global Secondary Index (GSI) for entirely DIFFERENT access patterns (e.g., status+date with all users) \u2014 separately provisioned RCU/WCU, can be added/dropped after table creation",
+        "Local Secondary Index (LSI) for additional sort orderings on the SAME partition key (e.g., user_id+date and user_id+status) \u2014 created at table creation only, shares the table's RCU/WCU"
+      ],
+      "explanation": "(E) LSI is for additional sort orderings on the same partition key, created at table creation time. (D) GSI is for entirely new access patterns with a different partition key, can be added later. Together they cover both query patterns. Wrong: (B) Stream-based reverse index is build-it-yourself; not a native DynamoDB index type. (A) DynamoDB tables have exactly one primary key (partition + optional sort). (C) 'Sparse GSI' is not a managed feature; sparse indexing is a design pattern, not auto-detected.",
+      "pattern": "DynamoDB indexes: LSI (same PK, alt sort) + GSI (different access pattern).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB indexes",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/SecondaryIndexes.html"
+        }
+      ],
+      "correctMulti": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "nsql007",
+      "scenario": "A team's ElastiCache Redis cluster has 50 GB of cached data. They want to scale: more memory, more throughput, while maintaining HA.",
+      "question": "Which ElastiCache Redis scaling features FIT?",
+      "choices": [
+        "Horizontal scaling via cross-region replication \u2014 duplicate the cluster to additional regions and load-balance via Route 53 to distribute traffic across the regional copies. ElastiCache's cross-region replication keeps the regional clusters in sync via async replication, providing horizontal scale through geographic distribution",
+        "Vertical scaling (instance type change up to r7g.16xlarge for ~512 GB+ memory per node), Cluster Mode Enabled with multiple shards (each shard has primary + replicas; horizontal partitioning by hash slot; up to 500 shards = ~250 TB+ memory cluster-wide), online resharding to add shards without downtime, replicas (up to 5 per shard) for read scaling and HA, Multi-AZ with auto-failover",
+        "Use ElastiCache Memcached instead \u2014 Memcached scales horizontally without complexity through its native distributed-hashing model, while Redis is limited to single-node deployments in ElastiCache. For any workload exceeding a single instance's memory or throughput, Memcached is the supported scaling path",
+        "Vertical scaling only \u2014 Redis is single-process so you must scale up; Cluster Mode is unsupported in ElastiCache because of the data-consistency complications introduced by hash-slot migration during reshards. Single-node large-instance scaling is the only ElastiCache Redis path beyond the basic two-node primary/replica setup"
+      ],
+      "correct": 1,
+      "explanation": "ElastiCache Redis scaling options:\n\u2022 VERTICAL: change node instance type (r-family for memory, m-family balanced); up to ~635 GB on single node (r7g.16xlarge). Online change with brief failover.\n\u2022 CLUSTER MODE ENABLED (CME): multiple shards (each shard is a partition by hash slot 0-16383). Each shard has 1 primary + 0-5 replicas. Up to 500 shards (more via support). Horizontal scale to TB+.\n\u2022 ONLINE RESHARDING: add or remove shards without downtime; redistributes hash slots (some throughput impact during reshard).\n\u2022 REPLICAS: 0-5 per shard. Read from replicas (eventual consistency). HA: Multi-AZ with auto-failover.\n\u2022 KEY DISTRIBUTION: cluster-aware Redis clients (Redis Cluster protocol) hash keys to slots automatically.\n\nB is wrong (CME IS supported). C is for DR/multi-region, not throughput scaling. D: Memcached scales but lacks Redis features (data structures, persistence, pub/sub, transactions).",
+      "pattern": "ElastiCache scaling: Cluster Mode Enabled + replicas + Multi-AZ for production at scale. CME for >100 GB memory or >100K ops/sec. Always: cluster-aware client; monitor SwapUsage (avoid swap), CPUUtilization, CurrConnections; tune eviction policy (allkeys-lru, volatile-lru, etc.).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "ElastiCache for Redis Cluster Mode",
+          "url": "https://docs.aws.amazon.com/AmazonElastiCache/latest/red-ug/Replication.Redis-RedisCluster.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql008",
+      "scenario": "A team uses DynamoDB with PITR (Point-In-Time Recovery) enabled. They want to know: what does PITR cover, what's the granularity, and how does it interact with backups.",
+      "question": "Select the TWO statements that correctly describe DynamoDB PITR.",
+      "choices": [
+        "PITR is independent from on-demand backups: PITR provides continuous (within 35-day window) recovery; on-demand backups are explicit point-in-time snapshots that persist beyond 35 days for compliance/long-term retention; both can be enabled simultaneously",
+        "PITR overrides on-demand backup retention: enabling PITR automatically deletes any on-demand backups older than 35 days",
+        "PITR-restored tables inherit the original table's GSIs, IAM resource policies, encryption keys, auto-scaling settings, and tags",
+        "PITR enables continuous backups: any second within the last 35 days can be the recovery point; restore creates a new table with the data as it was at that timestamp; existing table is unaffected",
+        "PITR is enabled by default on all new DynamoDB tables; opt-out via the table configuration"
+      ],
+      "correctMulti": [
+        0,
+        3
+      ],
+      "explanation": "DynamoDB PITR:\n\u2022 A: continuous backup \u2014 restore to any second within the last 35 days. Restore creates a new table; original is untouched.\n\u2022 B: PITR (continuous, 35-day) and on-demand backups (explicit, persist beyond 35-day) are independent. Use both. PITR for short-term oops recovery; on-demand for archival/compliance.\n\u2022 ENABLE: opt-in (not default). Cost: per-GB storage equivalent to base table.\n\u2022 RESTORE: creates a new table with data at the specified time. Restored table needs you to recreate GSIs (some), IAM resource-policy, etc.\n\nC is wrong: PITR is opt-in, not default. D is partially wrong: restored tables don't automatically inherit all settings (e.g., resource policies, auto-scaling settings need re-config). E is wrong: PITR doesn't affect on-demand backups.",
+      "pattern": "DynamoDB backup strategy: PITR (continuous, 35-day, oops recovery) + on-demand backups (compliance, archival, periodic) + AWS Backup integration (org-wide governance, cross-region, cross-account, vault locking). Test restore procedures regularly; document restore runbook; PITR is reactive, not preventive \u2014 combine with IAM least-privilege.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB Point-in-Time Recovery",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/PointInTimeRecovery.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql009",
+      "scenario": "A team uses DynamoDB Streams to react to table changes (e.g., enrich, replicate, audit). They need to handle the stream events with minimal infrastructure management.",
+      "question": "Select the TWO Lambda + DynamoDB Streams configurations that protect against poison-pill records in event reaction.",
+      "choices": [
+        "Lambda event source mapping with BisectBatchOnFunctionError \u2014 split failed batch in half on each retry to isolate the bad record without blocking the shard",
+        "Use AWS Step Functions instead of Lambda \u2014 Step Functions handles poison-pill isolation natively via Catch states while Lambda blocks shards on failure",
+        "Lambda automatically discards failed records after the default 24-hour retry window \u2014 no configuration needed; poison pills simply expire and processing continues",
+        "DynamoDB stream with the DiscardPoisonPills=true flag \u2014 stream-level setting that auto-detects records consistently failing across consumers and discards them",
+        "Lambda event source mapping with a DESTINATION (DLQ to SQS or SNS) for failed-batch metadata after MaximumRetryAttempts is reached, capturing the poison record info for investigation"
+      ],
+      "explanation": "(A) BisectBatchOnFunctionError isolates the bad record by splitting the failed batch, ensuring only the actual poison message is retried/eventually-discarded. (E) The DESTINATION (DLQ) captures metadata about the failed record for investigation. Together they provide isolation + observability. Wrong: (D) DiscardPoisonPills flag does not exist on DynamoDB streams. (C) Records don't 'expire' to free the shard \u2014 without bisect/DLQ, the failure blocks processing. (B) Step Functions doesn't have stream-source-with-shard semantics.",
+      "pattern": "Stream poison-pill isolation = BisectBatchOnFunctionError + DLQ destination.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda + DynamoDB Streams",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/with-ddb.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        4
+      ]
+    },
+    {
+      "id": "nsql010",
+      "scenario": "A team's DynamoDB table has 100 million items. They want to perform a bulk operation: delete records older than 1 year. They estimate 30 million records to delete.",
+      "question": "Which approach FITS bulk DELETE on DynamoDB?",
+      "choices": [
+        "Export the table to S3, filter in Athena, re-import the filtered subset to a new table, drop the old \u2014 bulk delete via re-creation is the standard pattern when target deletion exceeds 50% of the table. Use DynamoDB Export to S3, then re-import via DynamoDB's Import from S3 feature for the filtered subset",
+        "Use the dynamodb:DeleteAllItems API once per table \u2014 this single API call atomically removes records matching a condition expression. The API was added specifically to support bulk lifecycle operations without requiring full table scans or capacity-consuming individual deletes",
+        "DynamoDB DELETE TABLE WHERE clause \u2014 DynamoDB supports SQL-like bulk delete via PartiQL DELETE statements that complete in seconds regardless of record count, because DynamoDB's storage engine optimizes bulk-delete via partition-level marking rather than row-by-row deletion",
+        "DynamoDB TTL (Time To Live): set the TTL attribute on items at write time (Unix timestamp when item should expire); DynamoDB asynchronously deletes expired items at NO WCU cost (background process within ~48 hours of expiry); for bulk one-time delete of existing items, scan to identify candidates and use BatchWriteItem in parallel for explicit deletes (consumes WCU); plan capacity"
+      ],
+      "correct": 3,
+      "explanation": "DynamoDB bulk delete strategies:\n\u2022 TTL (best for ongoing): set TTL attribute on items (Unix epoch timestamp when item expires). Background AWS process deletes expired items at NO WCU cost (free) within ~48 hours of expiry. DynamoDB Streams sees deletion events with userIdentity = TTL.\n\u2022 BULK ONE-TIME DELETE: scan to identify, then BatchWriteItem (DELETE) in parallel. Consumes WCU. Plan capacity (auto-scaling or temporary on-demand).\n\u2022 EXPORT-FILTER-IMPORT (D's approach): valid for very large reorganization; DynamoDB Export to S3 + filter via Athena/Glue + Import from S3. Useful for major schema changes.\n\u2022 PARTITION-BY-DATE design: if data is naturally time-bounded (e.g., user_id#yyyy-mm), drop entire partitions by re-keying; rarely used.\n\nB, C describe non-existent APIs. D is valid for major restructuring but heavy for simple delete-old-records.",
+      "pattern": "DynamoDB cleanup: TTL for ongoing expiry (free, async, set-and-forget). BatchWriteItem for explicit bulk delete (costs WCU). Export+Import for major reorgs. Combine TTL with DDB Streams to react to expiry events. Avoid Scan + DeleteItem one at a time at scale.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB TTL",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql011",
+      "scenario": "A team needs to prevent expensive Scans of their DynamoDB table by accident from any role. They want a preventive control.",
+      "question": "Which approach BLOCKS Scan operations?",
+      "choices": [
+        "DynamoDB doesn't support blocking Scan via IAM; you must rely on detection by enabling CloudTrail data events for DynamoDB and CloudWatch alarms triggered on the dynamodb:Scan API call. Detection-and-respond is the documented pattern because Scan is a fundamental API that can't be denied",
+        "Configure the table with the DisableScan=true attribute \u2014 DynamoDB has a table-level setting that prevents all Scan operations on the table; once set, any Scan API call returns a ResourceNotEnabledException regardless of the caller's IAM permissions",
+        "IAM policy or SCP denying dynamodb:Scan on the table ARN \u2014 most direct preventive control; can scope to specific tables and condition on requester (allow Scan from specific analytics role only); pair with Resource Policies on the table for cross-account scope",
+        "Use DynamoDB Streams with a Lambda that reverses any data scanned via the Scan API \u2014 the Lambda detects Scan-driven access patterns and rewrites the affected items to invalidate the cached scan results, making the Scan operationally useless even though it's not technically blocked"
+      ],
+      "correct": 2,
+      "explanation": "Preventive controls on DynamoDB Scan:\n\u2022 IAM IDENTITY POLICY: deny dynamodb:Scan on resource ARN; works per-principal.\n\u2022 SCP: deny dynamodb:Scan org-wide except for specific principals (use NotPrincipal or aws:PrincipalArn condition for allow-list).\n\u2022 RESOURCE POLICY (DynamoDB resource policies, GA 2024): attach policy to the table itself denying Scan to certain principals; useful for cross-account scenarios.\n\u2022 ALTERNATIVES if Scan must be available: limit via dynamodb:Limit condition (max items per Scan call), aws:SourceVpce condition (restrict to specific VPC endpoint), require SegmentNumber/TotalSegments.\n\u2022 DETECTION: CloudTrail captures Scan calls; CloudWatch alarm on high Scan rate.\n\nB describes a non-existent table-level flag. C: detection alone is reactive; preventive (IAM/SCP) is better. D is fabricated.",
+      "pattern": "DynamoDB safety controls: IAM/SCP deny Scan/Query on production tables for non-analytics roles; resource policies for cross-account; dynamodb:LeadingKeys condition restricts query partitions accessible per principal (multi-tenant isolation); enable CloudTrail data events for full audit. Pair with capacity throttling to limit blast radius.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB IAM conditions",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/specifying-conditions.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql012",
+      "scenario": "A team's ElastiCache for Redis cluster has consumers that need to be notified when keys change. They want to implement cache invalidation across distributed app instances.",
+      "question": "Which Redis feature ENABLES change notifications?",
+      "choices": [
+        "Both A and B work for different reliability needs: Pub/Sub for fire-and-forget at-most-once notifications (low-latency, simple, not durable); Streams for at-least-once with consumer groups (durable, replayable, more complex). Choose by whether missed notifications are acceptable",
+        "Redis Cluster Slot Migration events \u2014 automatically notify clients when cache slots move between shards; used for cache invalidation",
+        "Redis Pub/Sub \u2014 publish change notifications to channels (e.g., 'cache-invalidate'); subscribers (other app instances) receive in real-time; combine with keyspace notifications (CONFIG SET notify-keyspace-events) so Redis emits events for keyspace operations automatically; useful for invalidation, cross-process coordination, real-time dashboards",
+        "Redis Streams \u2014 append-only log structure; producers add entries, consumers read with consumer groups; for cache invalidation use cases, Streams are preferred over Pub/Sub for durable delivery"
+      ],
+      "correct": 0,
+      "explanation": "Redis change notification options:\n\u2022 PUB/SUB: simple publish-to-channel, subscribers receive in real-time. AT-MOST-ONCE \u2014 if a subscriber is offline when message published, it misses it. Best for: real-time fire-and-forget (chat, dashboard updates, ephemeral coordination).\n\u2022 STREAMS (Redis 5.0+): append-only log. Producers XADD to stream; consumers XREAD or XREADGROUP. AT-LEAST-ONCE with consumer groups; messages persist; consumers track position. Best for: reliable event delivery, fan-out with replay.\n\u2022 KEYSPACE NOTIFICATIONS: Redis can emit Pub/Sub events for keyspace operations (SET, DEL, EXPIRE) \u2014 useful for cache-invalidation hooks. Configure via notify-keyspace-events parameter.\n\u2022 PATTERN: cache invalidation typically uses Pub/Sub (acceptable to miss invalidation if app restarts and re-loads from source).\n\nC is fabricated. D is the unified correct answer.",
+      "pattern": "Redis event patterns: Pub/Sub for ephemeral fan-out, Streams for durable consumer-group fan-out, Keyspace notifications for keyspace event hooks. For cache invalidation across app instances, Pub/Sub is canonical. For event sourcing or CQRS, Streams. ElastiCache and MemoryDB both support all three.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Redis Pub/Sub and Streams",
+          "url": "https://redis.io/docs/manual/pubsub/"
+        }
+      ]
+    },
+    {
+      "id": "nsql013",
+      "scenario": "A team runs ElastiCache Redis with sensitive data. They want at-rest encryption, in-transit encryption, and access control.",
+      "question": "Which ElastiCache security features APPLY?",
+      "choices": [
+        "ElastiCache for Redis security: encryption in-transit (TLS) and encryption at rest (KMS) configurable at cluster creation; Redis AUTH or Redis 6+ ACLs for per-user authentication and command-level authorization; security groups restrict network access; configure within a private subnet with no public access. Combined controls cover encryption, authn, authz, and network",
+        "Encryption is automatic in ElastiCache and cannot be disabled; only access control via security groups needs configuration. The cluster is encrypted at rest and in transit by default, and the customer's only security responsibility is firewall scoping at the VPC layer",
+        "Use AWS Cognito for ElastiCache user authentication \u2014 Cognito issues Redis tokens for fine-grained access. The Cognito-issued JWT is accepted by ElastiCache as a Redis AUTH credential after exchange via the cluster's Cognito-integration plugin",
+        "ElastiCache Redis doesn't support encryption at rest; for encrypted Redis use MemoryDB exclusively. Customers needing at-rest encryption for Redis workloads must migrate from ElastiCache to MemoryDB to gain access to the encryption capability"
+      ],
+      "correct": 0,
+      "explanation": "ElastiCache Redis security has multiple layers: TLS for transit encryption, KMS for at-rest encryption, Redis AUTH (basic) or Redis 6 ACLs (per-user, command-level) for authentication and authorization, security groups for network access control, and private subnet placement to avoid public exposure. Choice B is wrong \u2014 encryption is OPT-IN, not automatic. Choice C is wrong \u2014 ElastiCache Redis does support at-rest encryption via KMS. Choice D fabricates a Cognito-ElastiCache integration that doesn't exist.",
+      "pattern": "ElastiCache Redis security stack: TLS + KMS + AUTH/ACL + SG + private subnet.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "ElastiCache security best practices",
+          "url": "https://docs.aws.amazon.com/AmazonElastiCache/latest/red-ug/encryption.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql014",
+      "scenario": "A team uses DynamoDB and wants to monitor: throttled requests, hot keys, expensive items, query latency. They want operational visibility.",
+      "question": "Select the TWO AWS observability features for DynamoDB hot-key and throttling diagnosis.",
+      "choices": [
+        "CloudWatch metrics for DynamoDB (ConsumedRead/WriteCapacityUnits, ThrottledRequests, SuccessfulRequestLatency by operation) plus CloudWatch Alarms on throttling thresholds",
+        "DynamoDB Performance Insights \u2014 like RDS Performance Insights, provides top SQL by load and wait events for DynamoDB; primary monitoring tool",
+        "DynamoDB Contributor Insights \u2014 top-N most accessed items / partition keys, identifying hot keys at the partition-key level via continuous query analysis",
+        "AWS Trusted Advisor's DynamoDB-Optimization checks \u2014 Trusted Advisor analyzes table access patterns and produces hot-key recommendations",
+        "DynamoDB X-Ray integration \u2014 X-Ray is the only AWS observability tool that captures hot keys and throttling for DynamoDB"
+      ],
+      "explanation": "(A) CloudWatch metrics + alarms is the foundation observability for capacity and throttling. (C) Contributor Insights specifically surfaces hot keys at the partition-key level. Wrong: (E) X-Ray traces requests but doesn't surface hot keys natively. (B) DynamoDB Performance Insights doesn't exist. (D) Trusted Advisor doesn't have hot-key recommendations.",
+      "pattern": "DynamoDB observability = CloudWatch metrics + Contributor Insights for hot keys.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB Contributor Insights",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/contributorinsights.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        2
+      ]
+    },
+    {
+      "id": "nsql015",
+      "scenario": "A team's DynamoDB table holds 5 TB. The DynamoDB on-demand cost is high relative to the workload's predictable steady-state pattern.",
+      "question": "Which COST-OPTIMIZATION strategies FIT a steady-state DynamoDB table?",
+      "choices": [
+        "Use Reserved Capacity (1- or 3-year, all/partial/no upfront) for steady provisioned workloads \u2014 gives 50%+ discount on the committed RCU/WCU baseline. For variable workloads switch to On-Demand. Combine with auto-scaling on top of the reserved baseline",
+        "Use DynamoDB Spot pricing \u2014 request capacity at spot prices for ~70% discount when DynamoDB has spare capacity available. The Spot capacity is interruptible (your requests fall back to provisioned capacity if Spot is reclaimed), but for steady-state non-critical workloads the discount is substantial",
+        "Migrate the table to Aurora PostgreSQL \u2014 relational databases have lower per-GB cost than DynamoDB at any scale because the relational storage engine uses denser packing and shared infrastructure. Aurora's read scaling via read replicas covers the throughput needs of most DynamoDB workloads",
+        "DynamoDB has no cost-optimization features beyond basic capacity sizing; the cost is fixed regardless of usage pattern because DynamoDB's pricing model is per-request and per-GB-stored, neither of which is discounted by AWS commitment programs"
+      ],
+      "correct": 0,
+      "explanation": "DynamoDB cost-optimization toolkit:\n\u2022 PROVISIONED + AUTO-SCALING: switch from on-demand for steady predictable load. ~7x cost reduction per request. Auto-scaling with target utilization keeps capacity right-sized.\n\u2022 RESERVED CAPACITY: 1- or 3-year commit on RCU/WCU; ~50% additional discount over provisioned on-demand pricing.\n\u2022 STANDARD-INFREQUENT ACCESS (DynamoDB Standard-IA): per-table storage class, ~60% cheaper storage but ~2x more per-request cost; best for tables accessed occasionally.\n\u2022 TTL: automatic cleanup of expired items at no WCU cost.\n\u2022 EXPORT to S3 + delete: archive cold partitions to S3 (Parquet, queryable via Athena), delete from DDB.\n\u2022 ELIMINATE Scans (consume RCU heavily); design GSIs to match query patterns.\n\u2022 OPTIMIZE GSI projections (KEYS_ONLY or INCLUDE specific attributes vs ALL).\n\u2022 MONITOR via CloudWatch and AWS Cost Explorer / Compute Optimizer.\n\nB, C, D have factual errors.",
+      "pattern": "DynamoDB cost optimization: capacity mode (provisioned + auto-scaling for steady; on-demand for unpredictable) + Reserved Capacity + Standard-IA storage class + TTL + scan-elimination + GSI projection minimization + archival to S3. Compute Optimizer recommendations. Cost Explorer for trend analysis.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB cost-optimization",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/CostOptimization_Tutorials.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql016",
+      "scenario": "A microservice writes events to DynamoDB and downstream consumers (Lambda, OpenSearch indexer, S3 archiver) need to react in real-time. The team wants a single fan-out pattern.",
+      "question": "Which DynamoDB Streams + downstream architecture FITS multi-consumer fan-out?",
+      "choices": [
+        "DynamoDB Streams supports only ONE consumer at a time; for multi-consumer fan-out, you must replicate the table",
+        "Use DynamoDB Streams \u2192 DynamoDB Global Tables \u2014 Global Tables fan out changes to multiple regions where each region has its own consumers",
+        "Configure separate DynamoDB Streams per consumer \u2014 each consumer gets its own dedicated stream of changes",
+        "DynamoDB Streams + Lambda for asynchronous fanout to other systems (cross-region, ElasticSearch indexing, audit). Stream events are exactly-once delivered to Lambda with 24h retention; idempotency is the consumer's responsibility"
+      ],
+      "correct": 3,
+      "explanation": "DynamoDB streaming options:\n\u2022 DYNAMODB STREAMS (classic): per-table change stream. Limited to 2 simultaneous consumers per shard for performance reasons. 24-hour retention. Ideal for simple use cases (1-2 Lambda consumers).\n\u2022 KINESIS DATA STREAMS FOR DYNAMODB (newer, since 2020): table changes flow into a Kinesis Data Stream you control. ALL Kinesis features apply: many consumers each with own position, EFO (enhanced fan-out for dedicated throughput), 24-365 day retention, integration with Firehose/MSF/Lambda.\n\u2022 FAN-OUT PATTERN: DDB writes \u2192 Kinesis \u2192 multiple parallel consumers (Lambda for transforms, Firehose to S3, OpenSearch consumer, custom Spark, etc.).\n\u2022 ALTERNATIVE OLDER PATTERN: DDB Stream \u2192 Lambda \u2192 SNS/EventBridge \u2192 multiple subscribers (works but adds Lambda cost layer).\n\nB is wrong: streams support multiple consumers, with Kinesis Data Streams for DynamoDB best at scale. C: Global Tables is for multi-region replication, not fan-out. D is fabricated.",
+      "pattern": "DynamoDB streaming fan-out: Kinesis Data Streams for DynamoDB (modern, multi-consumer, longer retention, EFO). DynamoDB Streams classic for simple 1-2 Lambda consumer cases. Pair with Firehose for buffered delivery to S3/OpenSearch, MSF for stateful streaming, Lambda for direct event reactions.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Kinesis Data Streams for DynamoDB",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/kds.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql017",
+      "scenario": "A multi-tenant SaaS uses DynamoDB single-table design. Each tenant has many entity types in the table. The team wants to enforce that tenants cannot read or write each other's items.",
+      "question": "Which DynamoDB feature ENFORCES per-tenant isolation?",
+      "choices": [
+        "Configure VPC Lattice in front of DynamoDB with per-tenant routing rules \u2014 Lattice's request-level enforcement applies tenant isolation by inspecting the SigV4 caller identity and matching it to a tenant policy. The policy restricts which partition keys the caller can read or write",
+        "IAM policy with dynamodb:LeadingKeys condition \u2014 restricts the principal to operations where the partition key (or LeadingKeys) starts with the tenant_id; combined with single-table design where partition key is tenant_id#entity_id; enforced at the API layer regardless of application code; multiple tenants can share the table securely",
+        "DynamoDB tenant isolation feature \u2014 built-in tenant_id field that DynamoDB uses to filter all queries automatically based on the requesting principal's tag. The DynamoDB engine matches the tenant_id from the principal's tags to the tenant_id in items, returning only matching items",
+        "Use separate DynamoDB tables per tenant \u2014 DynamoDB doesn't reliably support per-tenant isolation in shared tables because the API lacks a row-level filter primitive. The only audit-defensible pattern is one table per tenant, with tenant onboarding creating a fresh table per customer"
+      ],
+      "correct": 1,
+      "explanation": "DynamoDB tenant isolation via dynamodb:LeadingKeys:\n\u2022 IAM CONDITION KEY: dynamodb:LeadingKeys restricts operations to items where the partition key matches the specified value(s).\n\u2022 PATTERN: design partition key as 'TENANT#tenant_id' or similar prefix.\n\u2022 POLICY:\n```\n{\n  \"Effect\": \"Allow\",\n  \"Action\": \"dynamodb:Query\",\n  \"Resource\": \"arn:aws:dynamodb:*:*:table/saas\",\n  \"Condition\": {\n    \"ForAllValues:StringEquals\": {\n      \"dynamodb:LeadingKeys\": [\"${aws:PrincipalTag/tenant_id}\"]\n    }\n  }\n}\n```\n\u2022 Per-tenant role with tenant_id session tag (assumed via STS); all queries automatically restricted by IAM.\n\u2022 ALSO: dynamodb:Attributes (restrict attributes returned) for further fine-graining.\n\nB is fabricated. C is one option but unnecessarily expensive at scale. D: Lattice doesn't enforce DynamoDB request semantics.",
+      "pattern": "Multi-tenant DynamoDB: single-table with partition key prefix (TENANT#X) + IAM policies with dynamodb:LeadingKeys for isolation. Combine with session tags from federated identity. Audit via CloudTrail data events. Per-tenant capacity isolation via separate tables only when noisy-neighbor concerns dominate.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB IAM LeadingKeys condition",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/specifying-conditions.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql018",
+      "scenario": "A team needs in-memory cache with sub-millisecond latency and very high throughput (2M ops/sec). They evaluate ElastiCache Redis vs Memcached.",
+      "question": "Which choice FITS the very-high-throughput, simple-cache use case?",
+      "choices": [
+        "Use DynamoDB DAX as a general-purpose cache \u2014 DAX handles 2M+ ops/sec for any cache workload, not just DynamoDB-fronted reads. The DAX SDK supports a generic key-value mode where the cache is decoupled from any specific DynamoDB table, exposing a Redis-compatible API",
+        "ElastiCache for Redis: rich data types (lists, sorted sets, streams), persistence, replication, multi-AZ. Memcached: simple key-value, multi-threaded for raw throughput per node, no persistence. Choose Redis for any feature beyond simple key-value caching",
+        "Memcached has been deprecated in ElastiCache; all new caching workloads should use Redis. AWS announced the deprecation timeline in 2023 with end-of-support scheduled for 2026, so new deployments should standardize on Redis to avoid migration debt",
+        "ElastiCache for Redis is the only option for high throughput; Memcached is single-threaded and limited to roughly 50,000 ops/sec per node. Any workload exceeding that throughput requires Redis with Cluster Mode Enabled to horizontally distribute load"
+      ],
+      "correct": 1,
+      "explanation": "ElastiCache: Redis vs Memcached:\n\u2022 MEMCACHED: simpler, multi-threaded (better throughput per node on multi-core instances), simple GET/SET/INCR/DECR. No persistence. No replication. No data structures (just byte values). No transactions/pub-sub. Horizontal scale via client-side hashing across multiple nodes (consistent hashing).\n\u2022 REDIS: single-threaded core (multi-threaded I/O in Redis 6+ for network), rich data structures (hashes, lists, sets, sorted sets, streams), persistence (snapshots, AOF), Cluster Mode for sharding, pub/sub, transactions, scripts (Lua). More features; slightly more overhead per request.\n\u2022 DECISION: simple key-value at maximum throughput \u2192 Memcached. Anything more (data structures, durability, replication, multi-AZ failover) \u2192 Redis.\n\u2022 AT 2M ops/sec for SIMPLE GET/SET, Memcached on multi-core instances may outperform Redis per dollar.\n\nB is wrong (Memcached is multi-threaded and high-throughput). C: Memcached is not deprecated. D: DAX is DynamoDB-specific.",
+      "pattern": "Cache engine choice: Memcached (simple, multi-threaded, fast for plain KV); Redis (rich features, persistence, replication, data structures); MemoryDB (durable Redis, primary database); DAX (DynamoDB-specific transparent cache). Choose by feature needs and throughput. Test with realistic workload before committing.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Comparing Memcached and Redis",
+          "url": "https://docs.aws.amazon.com/AmazonElastiCache/latest/red-ug/SelectEngine.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql019",
+      "scenario": "A team uses DynamoDB Transactions (TransactWriteItems / TransactGetItems). They want to know the cost and consistency implications.",
+      "question": "Select the TWO statements that correctly describe DynamoDB transactions.",
+      "choices": [
+        "Transactions in DynamoDB are eventually consistent \u2014 transactional writes propagate over seconds before being readable",
+        "Transactions provide ACID semantics within a single AWS region: atomic across multiple items (all-or-nothing), consistent (constraints enforced), isolated (no partial reads visible to other transactions), durable (committed before ACK)",
+        "TransactWriteItems and TransactGetItems consume 2x the WCU/RCU of an equivalent non-transactional batch operation (the doubled cost reflects coordinating items atomically); supported max 100 unique items per transaction",
+        "DynamoDB transactions span across regions in Global Tables \u2014 a transaction commits atomically across all replicas",
+        "Transactions are free (no additional cost over standard PutItem/GetItem) because DynamoDB optimizes the coordination automatically"
+      ],
+      "correctMulti": [
+        1,
+        2
+      ],
+      "explanation": "DynamoDB Transactions:\n\u2022 A: TransactWriteItems and TransactGetItems each consume 2x capacity vs equivalent non-transactional batch (PutItem, GetItem, BatchWriteItem). The 2x reflects the additional coordination phase. Up to 100 items per transaction. 4 MB total transaction size.\n\u2022 B: ACID within a single region:\n  - ATOMIC: all-or-nothing across the items in the transaction.\n  - CONSISTENT: ConditionExpression checks enforced.\n  - ISOLATED: serializable isolation; concurrent transactions don't see partial states.\n  - DURABLE: committed before ack.\n\u2022 REGION SCOPE: transactions are SINGLE REGION. Global Tables don't extend transaction guarantees \u2014 replicas converge eventually with last-writer-wins.\n\u2022 OPERATIONS: Put, Update, Delete, ConditionCheck (verify a condition without modifying).\n\nC is wrong (transactions don't span regions). D is wrong (transactions cost 2x). E is wrong (transactions provide strong consistency, not eventual, within the region).",
+      "pattern": "DynamoDB consistency tiers: eventual reads (default, cheaper), strongly consistent reads (1.0x \u2014 2x more expensive than eventual? actually strongly consistent reads cost 1 RCU per 4KB vs eventual 0.5 RCU; transactions cost 2x non-transactional). Use transactions sparingly for true ACID needs; for many cases, optimistic concurrency with conditional writes suffices.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "DynamoDB transactions",
+          "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transactions.html"
+        }
+      ]
+    },
+    {
+      "id": "nsql020",
+      "scenario": "A team's ElastiCache Redis cluster is in a private VPC. A Lambda function in another VPC needs to access it. They want minimal network changes.",
+      "question": "Select the TWO requirements for Lambda to access ElastiCache in a different VPC.",
+      "choices": [
+        "Configure a VPC peering connection that automatically enables Lambda-to-ElastiCache communication without security-group or routing configuration \u2014 peering propagates SG identity",
+        "Cross-VPC connectivity (VPC peering, Transit Gateway, or PrivateLink) between the Lambda's VPC and ElastiCache's VPC, with security groups allowing the connection",
+        "Lambda can reach ElastiCache in any VPC via the public internet \u2014 ElastiCache provides public DNS endpoints when AllowPublicAccess=true is set",
+        "Lambda must be attached to a VPC subnet via Lambda VPC config \u2014 the Lambda runs in the customer VPC with security-group-based reachability to ElastiCache, not on the public internet",
+        "Use ElastiCache Global Datastore \u2014 Global Datastore exposes the cluster across VPCs and accounts via global endpoints"
+      ],
+      "explanation": "(D) Lambda must be in a VPC to reach ElastiCache (which has no public endpoint by default). (B) Cross-VPC connectivity must be explicitly configured via peering/TGW/PrivateLink with appropriate routing and security groups. Wrong: (A) Peering does NOT auto-propagate security group identity unless explicitly referenced via cross-VPC SG references. (E) ElastiCache Global Datastore is for cross-region replication, not cross-VPC exposure. (C) ElastiCache does not provide public endpoints.",
+      "pattern": "Lambda + cross-VPC ElastiCache = Lambda VPC config + explicit peering/TGW/PrivateLink path.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda VPC connectivity",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    }
+  ]
+}

@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Hybrid Networking",
+    "id": "hybrid-network",
+    "difficulty": "expert",
+    "description": "Transit Gateway, Cloud WAN, Direct Connect, Site-to-Site VPN, Route 53 Resolver. Multi-region, multi-VPC, on-prem connectivity at scale."
+  },
+  "questions": [
+    {
+      "id": "hyb001",
+      "scenario": "A company has 80 VPCs across 3 regions and an on-premises datacenter. They need any-to-any connectivity with central segmentation policy: production VPCs cannot talk to dev VPCs; on-prem can only reach production via specific paths. They want minimal mesh complexity.",
+      "question": "Which architecture FITS?",
+      "choices": [
+        "Single mega-VPC containing all workloads as separate subnets, with security groups enforcing segmentation; consolidate all 80 VPCs into one VPC for simplicity",
+        "AWS Global Accelerator with anycast endpoints for VPC-to-VPC routing \u2014 Global Accelerator's network handles inter-VPC reachability and segmentation policies natively",
+        "Transit Gateway in each region (regional hub), one or more TGW route tables per segmentation domain (e.g., prod-rt, dev-rt, on-prem-rt), associate VPC attachments to the appropriate route table, propagate routes selectively; cross-region via TGW peering; on-prem via Direct Connect Gateway attached to TGW(s)",
+        "Full-mesh VPC peering between every pair of VPCs (3160 peerings) with route tables in each VPC controlling reachability \u2014 peering scales to any VPC count linearly without performance degradation"
+      ],
+      "correct": 2,
+      "explanation": "Transit Gateway is the canonical AWS hub-and-spoke for many-VPC + on-prem architectures. Segmentation pattern:\n\u2022 Each TGW has multiple ROUTE TABLES (think VRFs).\n\u2022 Each VPC ATTACHMENT is ASSOCIATED with exactly one route table (the one it consults for outbound routes).\n\u2022 Each attachment can PROPAGATE its CIDR into one or more route tables (which destinations the attachment is reachable FROM).\n\u2022 Selective propagation = segmentation: prod attachments propagate to prod-rt; dev attachments propagate to dev-rt; cross-segment requires explicit propagation.\n\u2022 Cross-region: TGW peering. Multi-region TGW topology is the standard scale-out.\n\u2022 On-prem: Direct Connect Gateway attached to TGW(s) in each region; or Site-to-Site VPN with TGW.\n\nB: 80\u00d779/2 = 3160 peerings is unmaintainable; peering doesn't support segmentation policy. C: mega-VPC has scaling limits (CIDR exhaustion, blast radius, no governance per workload). D: Global Accelerator is for end-user-to-application traffic, not VPC interconnect.",
+      "pattern": "TGW design: regional TGW per region, segmentation via route tables (prod / dev / shared-services / on-prem / inspection), TGW peering for cross-region, Direct Connect Gateway for on-prem. For >5 regions or complex global topology, consider Cloud WAN. Add inspection VPC with Network Firewall for east-west traffic inspection.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Transit Gateway design",
+          "url": "https://docs.aws.amazon.com/vpc/latest/tgw/tgw-best-design-practices.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb002",
+      "scenario": "A company operates AWS workloads in 12 regions with a complex segmentation policy that varies by region. They want a managed global network where they can express segmentation as policy (high-level) and have AWS implement it. They also want central monitoring of the global network.",
+      "question": "Which AWS service is PURPOSE-BUILT for this?",
+      "choices": [
+        "AWS Direct Connect with Direct Connect Gateway \u2014 DCG provides global inter-region routing and policy-driven segmentation across DX connections. The Gateway's segmentation feature lets you define allowed VPC-to-VPC paths and enforces them at the BGP level on each DX connection",
+        "AWS PrivateLink with cross-region endpoint services \u2014 PrivateLink's mesh feature provides global service-level segmentation across regions by exposing services as endpoints. Each region's endpoint service is reachable from any other region via cross-region endpoint connections",
+        "AWS Cloud WAN \u2014 managed global network with policy-driven segmentation; define segments (e.g., 'production', 'shared-services'), attachments (VPCs, Site-to-Site VPNs, Direct Connect, SD-WAN partners), and policies that AWS turns into the underlying global routing; Network Manager dashboard for unified visibility",
+        "AWS Global Accelerator with the multi-region-hub feature \u2014 GA's anycast network connects regional hubs and applies segmentation policies via the accelerator's listener routing. Configured with multi-region-hub mode, GA acts as a global SD-WAN with policy-based routing across regions"
+      ],
+      "correct": 2,
+      "explanation": "AWS Cloud WAN is the managed global network service:\n\u2022 POLICY-DRIVEN: declare segments, attachments, sharing rules in a JSON policy document.\n\u2022 ATTACHMENTS: VPCs, Site-to-Site VPNs, Direct Connect (via Direct Connect Gateway), Connect attachments (SD-WAN integrations), TGW peering.\n\u2022 REGIONS: spans regions with AWS-managed inter-region routing.\n\u2022 NETWORK MANAGER: unified visibility dashboard, topology, events.\n\u2022 POSITIONING: Cloud WAN sits ABOVE/BESIDE Transit Gateway. For 1-3 regions, TGW + TGW peering is often simpler. For many regions or global SD-WAN integration, Cloud WAN.\n\nB: DCG handles cross-region routing for DX private VIFs but isn't a global-network policy plane. C: Global Accelerator is application traffic routing (anycast IPs to ALBs/NLBs), not network connectivity. D: PrivateLink is service-level publishing, not a global network.",
+      "pattern": "Network scale ladder: peering (few VPCs) \u2192 TGW (many VPCs in a region) \u2192 TGW peering (few regions) \u2192 Cloud WAN (many regions / SD-WAN integration / policy-driven). Inspection VPC pattern with Network Firewall layered onto any of these.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Cloud WAN",
+          "url": "https://docs.aws.amazon.com/network-manager/latest/cloudwan/what-is-cloudwan.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb003",
+      "scenario": "A company needs Direct Connect with maximum availability. They've reviewed the AWS Direct Connect Resiliency Recommendations.",
+      "question": "Select the TWO design choices that together meet AWS's 'Maximum Resiliency' Direct Connect recommendation.",
+      "choices": [
+        "A single Direct Connect connection at one Direct Connect location with a backup Site-to-Site VPN over the internet \u2014 VPN provides the secondary path required for Maximum Resiliency",
+        "Each connection terminated to a DIFFERENT customer router with diverse fiber paths from the customer premises, providing resilience to customer-side device and fiber failures",
+        "A single 100 Gbps Direct Connect connection sized to handle the full peak load \u2014 100 Gbps connections have built-in redundancy at the AWS side and don't require multiple physical connections",
+        "Two separate Direct Connect connections, each terminated at a DIFFERENT AWS Direct Connect location (geographically distinct), providing resilience to AWS device failure and AWS location failure",
+        "Two Direct Connect connections at the SAME Direct Connect location, terminated to two different customer routers with redundant fiber within the customer building"
+      ],
+      "explanation": "(D) AWS-side diversity (two DX locations) protects against AWS device/location failures. (B) Customer-side diversity (two routers, diverse fiber) protects against customer-side failures. Both are required for Maximum Resiliency per AWS's published Direct Connect resiliency model. Wrong: (A) VPN backup is the 'Backup' resiliency tier (lower than Maximum). (E) Same DX location means a single AWS-side failure point. (C) Single 100 Gbps connection has no redundancy regardless of size.",
+      "pattern": "DX Maximum Resiliency = 2 DX locations (AWS-side) + 2 customer routers + diverse fiber.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Direct Connect Resiliency Recommendations",
+          "url": "https://docs.aws.amazon.com/directconnect/latest/UserGuide/resiliency_recommendation.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "hyb004",
+      "scenario": "A company needs to connect their on-premises datacenter to AWS in multiple regions (us-east-1, eu-west-1, ap-southeast-2) over a single Direct Connect circuit. They want each region's VPCs reachable from on-prem.",
+      "question": "Which AWS construct ENABLES multi-region routing over a single DX?",
+      "choices": [
+        "Direct Connect Gateway (DCG) \u2014 global object that associates a single Direct Connect connection (or a Direct Connect VIF) with multiple Virtual Private Gateways (VGWs) or Transit Gateways across multiple regions; on-prem advertises routes to DCG; DCG distributes to associated TGWs/VGWs",
+        "AWS Global Accelerator with the on-prem-bridge feature \u2014 Global Accelerator's anycast IPs provide multi-region reachability from a single DX endpoint",
+        "Configure separate Direct Connect connections in each region \u2014 DX is regional and cannot span regions; multi-region requires multi-circuit",
+        "Cross-region VPC peering between an 'on-prem-gateway' VPC in us-east-1 and the others \u2014 DX terminates only in us-east-1; other regions reach via peering"
+      ],
+      "correct": 0,
+      "explanation": "Direct Connect Gateway (DCG) is the construct enabling cross-region DX:\n\u2022 Global object (not regional).\n\u2022 Associates one or more DX VIFs with one or more Virtual Private Gateways (per-VPC) or Transit Gateways (regional hub) across regions.\n\u2022 On-prem advertises routes via BGP to DCG; DCG distributes to associated VGWs/TGWs in their respective regions.\n\u2022 No data transfer between regions over DCG itself \u2014 traffic uses AWS backbone for inter-region.\n\u2022 Limit: DCG can have many associations across regions but with per-association route limits.\n\nDCG TYPE matters:\n\u2022 Private VIF + DCG \u2192 up to 10 VGWs (per-VPC attachment); for fewer VPCs.\n\u2022 Transit VIF + DCG \u2192 up to 6 TGWs (one per region); for many-VPC scale via TGW.\n\nB is wrong: a single DX CAN span multiple regions via DCG. C is fabricated. D works but adds an unnecessary VPC and is brittle.",
+      "pattern": "Hybrid multi-region: single DX \u2192 Transit VIF \u2192 DCG \u2192 TGW per region. Each TGW has the regional VPCs. On-prem routes flow on-prem \u2192 DX \u2192 DCG \u2192 all TGWs \u2192 all VPCs. Add S2S VPN as DX backup. Failover via BGP. For multi-DX: associate both with the same DCG for redundancy.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Direct Connect Gateway",
+          "url": "https://docs.aws.amazon.com/directconnect/latest/UserGuide/direct-connect-gateways.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb005",
+      "scenario": "A team wants Site-to-Site VPN with maximum throughput and resilience. The on-prem device supports BGP and has two physical internet links from different ISPs. The AWS-side terminator is a Transit Gateway.",
+      "question": "Select the TWO design choices that MAXIMIZE VPN resilience and throughput.",
+      "choices": [
+        "Use a single VPN connection with one tunnel to maintain BGP simplicity \u2014 multiple tunnels confuse BGP and reduce throughput",
+        "Configure static routes instead of BGP for predictable performance \u2014 BGP convergence time can introduce latency during failover events",
+        "Configure each AWS S2S VPN connection (which gives you two tunnels) on each on-prem ISP link, so the customer gateway on each ISP terminates a separate VPN connection; use BGP with equal-cost multi-path (ECMP) for active-active load distribution",
+        "Enable AWS Site-to-Site VPN ACCELERATED option \u2014 routes the VPN through AWS Global Accelerator's edge locations for reduced latency variance and improved throughput vs public-internet path",
+        "Disable IPsec encryption for the VPN tunnels and rely on application-layer TLS for confidentiality \u2014 encryption-free tunnels achieve 2-3x higher throughput"
+      ],
+      "correctMulti": [
+        2,
+        3
+      ],
+      "explanation": "Modern S2S VPN best practices:\n\u2022 MULTIPLE CONNECTIONS / TUNNELS: each AWS VPN connection has 2 tunnels (different AWS endpoints). For resilience across customer ISPs, configure two CGWs (one per ISP) and two VPN connections; BGP + ECMP for active-active. With TGW as terminator, ECMP is supported across multiple connections.\n\u2022 ACCELERATED VPN: enables Global Accelerator-based path for lower-latency-variance routing across the AWS network rather than the public internet. Improves throughput and stability.\n\u2022 MAXIMUM TUNNEL THROUGHPUT: single VPN tunnel ~1.25 Gbps; ECMP with multiple connections multiplies.\n\nC: more connections via ECMP = MORE throughput. D: BGP supports faster convergence than static reconvergence; static routes lose the ISP-failover advantage. E: encryption-free is not an option.",
+      "pattern": "Site-to-Site VPN scaling: multiple connections + BGP ECMP + Accelerated VPN. For higher throughput: multiple S2S VPNs to the same TGW, ECMP load-balances. Backup pattern: DX + VPN backup; BGP convergence handles failover. For very high throughput: DX (10G/100G) primary + VPN tertiary.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Site-to-Site VPN",
+          "url": "https://docs.aws.amazon.com/vpn/latest/s2svpn/VPC_VPN.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb006",
+      "scenario": "A company needs hybrid DNS resolution: AWS resources in private VPCs must resolve on-prem hostnames (corp.internal), and on-prem clients must resolve VPC private DNS names (vpc.internal Route 53 private hosted zones).",
+      "question": "Select the TWO Route 53 Resolver capabilities required for full hybrid DNS (on-prem \u2194 AWS bidirectional resolution).",
+      "choices": [
+        "VPC DNS resolution flag set to enabled with default DNS servers \u2014 the default resolver handles both on-prem and AWS resolution automatically",
+        "Inbound endpoints \u2014 give on-prem DNS servers an IP in the VPC to forward queries to, allowing on-prem clients to resolve AWS private hosted zone records",
+        "Outbound endpoints \u2014 Resolver forwards queries for specific domains (e.g., corp.internal) to on-prem DNS servers via configured forwarding rules, allowing AWS workloads to resolve on-prem names",
+        "Route 53 Public Hosted Zone with private record-type entries \u2014 public zones with private entries handle hybrid resolution without endpoints",
+        "Route 53 Resolver with the hybrid-DNS feature flag \u2014 single setting that enables bidirectional DNS resolution between AWS and on-prem"
+      ],
+      "explanation": "(B) Inbound endpoints expose AWS DNS to on-prem queriers. (C) Outbound endpoints with forwarding rules let AWS workloads resolve on-prem names. Both directions are needed for full hybrid DNS. Wrong: (D) Public Hosted Zones don't handle private hybrid resolution. (A) The default resolver doesn't handle on-prem domain forwarding. (E) There is no 'hybrid-DNS feature flag' \u2014 endpoints are the actual mechanism.",
+      "pattern": "Hybrid DNS = Inbound endpoint (on-prem \u2192 AWS) + Outbound endpoint (AWS \u2192 on-prem).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Route 53 Resolver hybrid DNS",
+          "url": "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "hyb007",
+      "scenario": "A team needs encrypted hybrid connectivity for HIPAA-regulated data flowing between on-prem and AWS. Direct Connect alone (without encryption) doesn't satisfy regulators. They want highest throughput AND encryption.",
+      "question": "Select the TWO AWS approaches that deliver encrypted high-throughput hybrid connectivity over Direct Connect.",
+      "choices": [
+        "AWS Transit Gateway encryption flag \u2014 TGW automatically encrypts all traffic flowing through it, including traffic from Direct Connect attachments",
+        "IPsec Site-to-Site VPN running OVER the Direct Connect connection \u2014 encryption inside DX where MACsec isn't supported; the VPN's IPsec provides the encryption layer",
+        "AWS PrivateLink endpoints accessed over Direct Connect \u2014 PrivateLink encrypts all traffic in transit by default, providing encrypted hybrid connectivity without VPN or MACsec",
+        "Direct Connect with the EnableEncryption=true VIF parameter \u2014 single configuration toggle that enables encryption on the VIF without requiring MACsec hardware",
+        "Direct Connect with MACsec on supported port speeds (10 Gbps or 100 Gbps with MACsec-capable customer devices and at supported DX locations) \u2014 provides hardware-level L2 encryption"
+      ],
+      "explanation": "(E) MACsec is the line-rate L2 encryption option on supported DX ports (10/100 Gbps + MACsec-capable hardware at supported locations). (B) Site-to-Site VPN over DX is the encryption fallback when MACsec isn't supported, providing IPsec encryption while still using DX as the underlying transport. Wrong: (C) PrivateLink endpoints don't encrypt all hybrid traffic \u2014 only the specific service traffic. (D) There is no EnableEncryption VIF parameter. (A) TGW does not encrypt attached-VPC traffic.",
+      "pattern": "Encrypted DX = MACsec (where supported) OR S2S VPN over DX (fallback).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "MACsec on AWS Direct Connect",
+          "url": "https://docs.aws.amazon.com/directconnect/latest/UserGuide/MACsec.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "hyb008",
+      "scenario": "A company has two AWS regions (us-east-1 and eu-west-1), each with multiple VPCs connected via a regional Transit Gateway. They want VPCs in us-east-1 to reach VPCs in eu-west-1 via the AWS backbone, with central segmentation policy.",
+      "question": "Which inter-region option FITS?",
+      "choices": [
+        "AWS Global Accelerator with TCP listeners between regional ALBs \u2014 Global Accelerator routes inter-VPC TCP between regions via its anycast network. Configure the GA with one ALB endpoint per region and Global Accelerator routes packets to the correct regional VPC over the AWS backbone",
+        "Transit Gateway peering between the two TGWs \u2014 establishes a private peering attachment over AWS backbone; static routes added in each TGW route table specifying the remote region's CIDR ranges \u2192 remote TGW peer; supports inter-region segmentation by routing only specific source VPCs to remote destinations",
+        "Direct Connect Gateway routes inter-VPC traffic between regions \u2014 DCG is the inter-region routing service that connects VPCs across multiple regions through the AWS backbone. Configure DCG with VPC associations in each region and the gateway handles the inter-region routing",
+        "VPC peering between every pair of VPCs across regions (cross-region VPC peering) \u2014 peering is the AWS-recommended approach for inter-region VPC connectivity at any scale. Each VPC pair gets a dedicated peering connection, and the mesh of peerings provides full inter-region reachability"
+      ],
+      "correct": 1,
+      "explanation": "TGW peering is the standard inter-region TGW interconnect:\n\u2022 Establish a peering attachment between the two TGWs (one initiator, one accepter, in different regions).\n\u2022 Traffic flows over AWS backbone (encrypted, AWS-managed).\n\u2022 Routes are STATIC (no BGP between TGWs); add routes to each TGW's route tables specifying remote-region destination CIDRs \u2192 peering attachment.\n\u2022 Supports segmentation: only specific TGW route tables get the remote routes, limiting which VPCs can reach across regions.\n\u2022 Limit: TGW peering attachments per TGW.\n\nB: VPC peering across regions exists but doesn't scale for many-VPC topologies and lacks centralized policy. C: DCG is for DX\u2192TGWs/VGWs across regions, not TGW-to-TGW. D: Global Accelerator is application traffic, not VPC interconnect.",
+      "pattern": "Inter-region VPC: TGW peering for many-VPC + segmentation. Cross-region VPC peering for one-off VPC-to-VPC. Cloud WAN for many-region + policy-driven. PrivateLink cross-region (now supported) for service-level cross-region exposure.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Transit Gateway peering attachments",
+          "url": "https://docs.aws.amazon.com/vpc/latest/tgw/tgw-peering.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb009",
+      "scenario": "A team wants to inspect all east-west traffic between VPCs (segmentation enforcement, IDS/IPS, threat detection). They have a Transit Gateway with many spoke VPCs.",
+      "question": "Which AWS architecture INSPECTS east-west TGW traffic?",
+      "choices": [
+        "Enable VPC Flow Logs in real-time and analyze with CloudWatch Contributor Insights to identify east-west threats; no inline inspection is needed for east-west scenarios because Flow Logs provide per-flow visibility that surfaces malicious patterns. Contributor Insights flags top talkers and anomalous flows",
+        "Inspection VPC pattern: a dedicated VPC with AWS Network Firewall (or third-party NGFW appliances behind a Gateway Load Balancer) attached to TGW; configure TGW route tables to send east-west traffic FROM spoke VPCs to the inspection VPC FIRST, then back to destination VPC; appliance-mode attachment ensures stateful flow consistency",
+        "Enable VPC Traffic Mirroring on every spoke VPC's ENIs and forward mirrored traffic to a central inspection VPC for analysis \u2014 mirroring captures all VPC traffic with no architecture change because the mirror is independent of the data path. The inspection VPC analyzes the copy out-of-band",
+        "Apply AWS WAF managed rules at the TGW level \u2014 WAF inspects all traffic flowing through TGW with HTTP-layer rules including OWASP Top 10. The TGW-WAF integration applies inline inspection to every packet without requiring a separate inspection VPC or appliance fleet"
+      ],
+      "correct": 1,
+      "explanation": "Inspection VPC pattern with TGW:\n1. Dedicated INSPECTION VPC with AWS Network Firewall (or NGFW appliances behind GWLB).\n2. Inspection VPC attached to TGW with APPLIANCE MODE enabled (ensures bidirectional traffic for a flow uses the same inspection ENI \u2014 stateful firewall consistency).\n3. TGW route tables configured so spoke-to-spoke traffic routes through the inspection VPC: spoke A \u2192 TGW \u2192 inspection VPC \u2192 TGW \u2192 spoke B (and reverse mirror).\n4. Network Firewall applies stateful rules: domain filtering (Suricata-style), stateless 5-tuple, IDS/IPS.\n5. Logs flow to S3/CloudWatch.\n\nB: traffic mirroring is for visibility (passive monitoring), not enforcement. C: WAF is L7 HTTP-only, not for VPC-to-VPC. D: Flow Logs provide metadata, not packet inspection or enforcement.",
+      "pattern": "Inspection architectures: Inspection VPC + Network Firewall (stateful, AWS-managed) OR + Gateway Load Balancer with NGFW partners (Palo Alto, Fortinet, Check Point). APPLIANCE MODE on the TGW attachment is critical for stateful flow consistency. Pair with Firewall Manager for org-wide policy management.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Centralized inspection with Network Firewall",
+          "url": "https://docs.aws.amazon.com/network-firewall/latest/developerguide/architectures.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb010",
+      "scenario": "A company has a Direct Connect circuit and wants to access AWS PUBLIC services (S3, DynamoDB, public API endpoints) over DX rather than the internet, while their PRIVATE VPCs remain on the existing private VIF.",
+      "question": "Which Direct Connect feature ENABLES this?",
+      "choices": [
+        "Public Virtual Interface (Public VIF) \u2014 separate VIF type that advertises AWS public IP space (S3, DynamoDB, all AWS public service endpoints) over the DX circuit; coexists with private VIFs on the same circuit; on-prem routes AWS public prefixes via DX instead of the internet",
+        "Add the AWS S3 and DynamoDB Gateway endpoints to your VPC and the routes propagate over the existing private VIF automatically \u2014 Gateway endpoints work transparently over DX",
+        "Site-to-Site VPN with the public-services-tunneling option enabled \u2014 VPN encapsulates AWS public-service traffic over the DX path",
+        "Configure AWS PrivateLink Interface VPC Endpoints for S3 and DynamoDB on the customer-premises side; PrivateLink establishes private connectivity from on-prem directly"
+      ],
+      "correct": 0,
+      "explanation": "Direct Connect VIF types:\n\u2022 PRIVATE VIF: connects to one VPC (via VGW) or to TGWs/VPCs (via DCG/Transit VIF). Carries private IP traffic between on-prem and your VPCs.\n\u2022 PUBLIC VIF: advertises ALL AWS public IP space to your on-prem (S3, DynamoDB, public API endpoints, AWS public service endpoints in your region). On-prem routes AWS public prefixes via DX instead of internet. Supports BGP communities for filtering.\n\u2022 TRANSIT VIF: connects DX to a Direct Connect Gateway for multi-region/multi-TGW routing.\n\nB: Gateway endpoints are VPC-side; they don't extend to on-prem. C: PrivateLink Interface endpoints are inside VPCs; on-prem accesses them via private VIF + the VPC's endpoint, not directly. D is fabricated.",
+      "pattern": "DX VIF types: Private (one VPC), Transit (DCG \u2192 many VPCs/TGWs across regions), Public (AWS public service IP space). Combine on same circuit. Public VIF cost benefit: avoid internet egress for AWS API calls; predictable performance. Use BGP communities to scope what routes are accepted/advertised.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Direct Connect Virtual Interfaces",
+          "url": "https://docs.aws.amazon.com/directconnect/latest/UserGuide/WorkingWithVirtualInterfaces.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb011",
+      "scenario": "A team has a Transit Gateway with 30 VPC attachments. They notice that spoke-to-spoke traffic seems to traverse a NAT gateway in one of the spoke VPCs occasionally. They want all spoke VPCs to access the internet via a centralized egress point with no per-VPC NAT gateways.",
+      "question": "Which architecture FITS?",
+      "choices": [
+        "Use AWS PrivateLink endpoints for outbound internet \u2014 PrivateLink's egress feature provides centralized internet access from all spoke VPCs without NAT gateways. Configure a PrivateLink egress endpoint in the network account and point all spoke VPCs to it for shared internet access",
+        "Configure VPC peering from each spoke VPC to a central 'egress' VPC that has NAT and IGW; route default traffic via peering \u2014 peering is more efficient than TGW for centralized egress because there are no TGW data-processing charges, and peering supports IPv4 transit routing between spokes via the egress hub",
+        "Each spoke VPC must have its own NAT Gateway and IGW for internet access \u2014 TGW does not support centralized egress; every VPC's egress is independent and must originate from its own NAT/IGW because TGW only routes between VPCs, not to the internet directly",
+        "Centralized egress VPC pattern: one 'egress VPC' attached to TGW with NAT Gateways in public subnets and an Internet Gateway; configure TGW route tables so all spoke VPCs' default route (0.0.0.0/0) points to the egress VPC's TGW attachment; egress VPC's route table sends 0.0.0.0/0 to its IGW; spoke VPCs have no IGW or NAT Gateway"
+      ],
+      "correct": 3,
+      "explanation": "Centralized egress VPC with TGW:\n1. Designate an 'egress VPC' (or 'inspection-egress VPC' if combining with traffic inspection).\n2. Egress VPC has IGW + NAT Gateways in public subnets, private subnets attached to TGW.\n3. TGW route tables: spoke VPCs' default route 0.0.0.0/0 points to the egress VPC's TGW attachment.\n4. Egress VPC's route table: 0.0.0.0/0 \u2192 IGW (or via NAT first).\n5. Return traffic uses appliance-mode if traffic inspection is in path.\n6. Spoke VPCs no longer need their own IGWs/NAT Gateways \u2192 cost savings (NAT Gateway is per-AZ-per-VPC at ~$45/mo plus data charges).\n\nB is wrong (TGW supports centralized egress via routing). C: many peerings are unmaintainable; TGW is the canonical hub. D is fabricated.",
+      "pattern": "Centralized egress design: egress VPC with NAT Gateways (multi-AZ for HA), TGW routes 0/0 to egress VPC, egress VPC has IGW. Often combine with inspection VPC in same path. Cost: one NAT Gateway per AZ shared across all spokes vs many per-VPC NAT Gateways. Network Firewall in egress VPC for outbound filtering.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Centralized egress to internet",
+          "url": "https://docs.aws.amazon.com/whitepapers/latest/building-scalable-secure-multi-vpc-network-infrastructure/centralized-egress-to-internet.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb012",
+      "scenario": "A company wants to extend their on-premises Active Directory authentication to EC2 Windows instances in AWS. The EC2 instances need to join the on-prem domain. They want low-latency domain controller queries.",
+      "question": "Which AWS architecture FITS?",
+      "choices": [
+        "Configure each EC2 instance to point at the on-prem AD via the VPC's resolver, with all LDAP/Kerberos queries flowing over the DX/VPN \u2014 eliminates the need for any AWS-side AD infrastructure",
+        "Cognito User Pools federated to on-prem AD via SAML \u2014 Cognito's machine-identity feature lets EC2 Windows instances authenticate to a Kerberos-compatible Cognito-issued ticket",
+        "AWS Managed Microsoft AD in AWS with a TWO-WAY TRUST to on-prem AD \u2014 managed DC instances in AWS provide local-latency LDAP/Kerberos to EC2; trust enables on-prem users to authenticate; pair with private connectivity (DX/VPN) for inter-DC replication",
+        "Use AWS Directory Service Simple AD as a DC and replicate from on-prem AD via Simple AD's built-in cross-realm replication feature"
+      ],
+      "correct": 2,
+      "explanation": "Standard pattern for on-prem AD + AWS Windows workloads:\n\u2022 AWS MANAGED MICROSOFT AD deployed in AWS (multi-AZ DCs).\n\u2022 ESTABLISH TRUST with on-prem AD: one-way (on-prem trusts AWS) or two-way (mutual). Trust is over private connectivity (DX/VPN).\n\u2022 EC2 Windows instances JOIN the AWS-side Managed AD domain (low-latency LDAP/Kerberos).\n\u2022 On-prem users access AWS resources via the trust path.\n\u2022 Optionally extend on-prem AD's user accounts to AWS via the trust without recreating identities.\n\nB: works in theory but every authentication latency-bound (poor performance for Kerberos). C: Simple AD doesn't trust real Microsoft AD. D: Cognito is for application-end-user identity, not machine domain join.",
+      "pattern": "AD on AWS options: AWS Managed Microsoft AD (full DC in AWS, supports trusts and schema extensions, multi-AZ HA) for production Windows workloads. AD Connector (proxy to on-prem) for occasional access without AD-in-AWS. Self-managed AD on EC2 for full control (rare). Always: private connectivity (DX/VPN) between on-prem and AWS DCs.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Managed Microsoft AD trust",
+          "url": "https://docs.aws.amazon.com/directoryservice/latest/admin-guide/ms_ad_setup_trust.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb013",
+      "scenario": "A team uses BGP between their on-prem router and an AWS VGW (or TGW). Traffic to AWS sometimes prefers a non-optimal path. They want to influence path preference via BGP attributes.",
+      "question": "Select the TWO BGP attributes/tools that AWS supports for path control on Direct Connect or VPN.",
+      "choices": [
+        "BGP COMMUNITIES \u2014 AWS publishes communities for influencing route propagation/preference (e.g., on Public VIFs, communities scope where AWS accepts your routes; on private VIFs, AWS accepts a Local Preference community)",
+        "AS PATH PREPENDING \u2014 prepend extra ASNs to the AS path of routes you advertise to make them less preferred from AWS's perspective; less preferred path is used as backup",
+        "BGP Origin Code MAINTENANCE \u2014 set origin to 'maintenance' to signal AWS to drain traffic from that path",
+        "BGP Open Confederation extensions to share AS configuration with AWS",
+        "BGP MULTI-EXIT DISCRIMINATOR (MED) at very high values to force traffic onto specific paths regardless of other BGP attributes"
+      ],
+      "correctMulti": [
+        0,
+        1
+      ],
+      "explanation": "Path control on AWS hybrid links:\n\u2022 AS PATH PREPENDING: standard BGP technique. Prepend your ASN multiple times to the AS path on routes you advertise, making AWS see a longer path to your prefix and prefer the alternate. Symmetric tool for backup-path designation.\n\u2022 BGP COMMUNITIES: AWS supports specific communities. On Public VIF, communities scope geography (where AWS accepts your advertisement). On Private VIF, AWS supports Local Preference community values (NO_EXPORT 7224:9100 = lowest pref, etc.) to influence AWS-side preference between multiple advertisements.\n\nC: MED is BGP standard but AWS treats MED inconsistently for these scenarios; AS prepending is the recommended primary tool. D: 'origin maintenance' isn't a standard BGP value. E is fabricated.",
+      "pattern": "BGP path control on AWS: AS path prepending (make backup paths longer), Local Preference communities (AWS-published values for private VIF preference), Geography communities (Public VIF route scope), MED (limited support). Document your BGP design; test failover; monitor BGP session state via CloudWatch metrics.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Direct Connect routing policies and BGP communities",
+          "url": "https://docs.aws.amazon.com/directconnect/latest/UserGuide/routing-and-bgp.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb014",
+      "scenario": "A company has VPCs in AWS and offices globally connecting via SD-WAN (third-party: Cisco/Aruba/etc.). They want SD-WAN tunnels to terminate cleanly into AWS, integrated with their AWS hub-and-spoke.",
+      "question": "Which AWS construct INTEGRATES SD-WAN with AWS networking?",
+      "choices": [
+        "Configure AWS Outposts in each office for an integrated SD-WAN-AWS environment \u2014 Outposts native handles SD-WAN tunneling because Outposts in branches becomes part of the corporate AWS extension. The Outposts-to-Region link replaces the SD-WAN tunnel with AWS's private connectivity",
+        "AWS Cloud WAN with Connect attachments OR AWS Transit Gateway Connect attachments \u2014 both terminate SD-WAN appliances using GRE+BGP over an underlying VPN or DX connection; partners include Cisco, Aruba, Fortinet, Palo Alto, Versa, etc.; appears as a TGW/Cloud WAN attachment with BGP routing",
+        "AWS Direct Connect with SD-WAN-VIF type \u2014 DX provides a dedicated SD-WAN-aware VIF that integrates SD-WAN routing protocols including BGP and IS-IS. The SD-WAN VIF type is configured at DX provisioning time and exposes the SD-WAN routes to AWS via the VIF's BGP session",
+        "AWS Site-to-Site VPN ONLY \u2014 SD-WAN partners must establish standard IPsec VPN connections; AWS doesn't have a special integration for SD-WAN beyond the basic VPN customer gateway. The SD-WAN appliance terminates as a CGW and BGP routes propagate to TGW from the VPN attachment"
+      ],
+      "correct": 1,
+      "explanation": "SD-WAN integration with AWS:\n\u2022 TRANSIT GATEWAY CONNECT (or Cloud WAN Connect attachment): purpose-built for SD-WAN integration.\n\u2022 Mechanism: GRE tunnels with BGP over an underlying transport (S2S VPN OR Direct Connect). The Connect attachment provides higher throughput than a regular S2S VPN (multi-Gbps per Connect peer) and supports dynamic routing.\n\u2022 Partners: Cisco SD-WAN, Aruba EdgeConnect, Fortinet Secure SD-WAN, Palo Alto Prisma SD-WAN, Versa Networks, Silver Peak, Citrix SD-WAN, Megaport, etc.\n\u2022 AWS Network Manager dashboard provides visibility.\n\nB: standard S2S VPN works but doesn't match SD-WAN throughput needs and lacks the GRE/BGP overlay model. C: there is no SD-WAN-VIF type. D: Outposts is on-prem AWS, not SD-WAN.",
+      "pattern": "SD-WAN integration: TGW Connect (regional, simpler) or Cloud WAN Connect (global, policy-driven). Underlying transport: VPN (cheap, public internet) or DX (dedicated). GRE+BGP overlay. Partner-provided SD-WAN edge \u2192 Connect peer in AWS. Visibility via Network Manager + partner dashboards.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Transit Gateway Connect",
+          "url": "https://docs.aws.amazon.com/vpc/latest/tgw/tgw-connect.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb015",
+      "scenario": "A company is designing a multi-account network architecture. They want one central account to own the Transit Gateway and share it with workload accounts. Workload accounts attach their VPCs to the shared TGW.",
+      "question": "Which AWS service ENABLES sharing a TGW across accounts?",
+      "choices": [
+        "Cross-account IAM roles assumed by workload accounts to manage TGW directly in the network account; each workload account assumes the role to attach its VPCs via the network account's TGW. The role-based access avoids the operational overhead of RAM and works equally well for ad-hoc attachments",
+        "AWS PrivateLink Interface endpoints for the TGW \u2014 workload accounts create endpoints pointing to the TGW in the network account. The PrivateLink endpoint exposes the TGW as a service that workload-account VPCs can attach to without requiring direct cross-account TGW access",
+        "VPC peering between the network account's VPC (containing TGW) and each workload account's VPC \u2014 peering provides cross-account TGW access without RAM. The peering connection from the workload VPC to the TGW VPC routes traffic through the TGW transparently, since the TGW is reachable in the network account VPC",
+        "AWS Resource Access Manager (RAM) \u2014 share the Transit Gateway resource from the network account with target accounts (specific accounts, OUs, or the entire organization); workload accounts then create VPC attachments to the shared TGW; central account retains TGW ownership and route table control"
+      ],
+      "correct": 3,
+      "explanation": "AWS RAM for TGW cross-account sharing:\n1. Network/hub account creates the TGW.\n2. Network account shares the TGW via RAM, targeting accounts/OUs/Organization.\n3. Target accounts SEE the shared TGW and can create VPC attachments to it.\n4. Network account retains ownership: route tables, peering, association/propagation control.\n5. Target accounts can attach/detach their own VPCs but can't manage routing.\n6. Centralized governance, distributed VPC ownership.\n\nB: peering doesn't share TGWs. C: PrivateLink isn't for TGW sharing. D: would work but is a kludge; RAM is the canonical AWS sharing mechanism with proper UX and audit.",
+      "pattern": "RAM-shared resources commonly used for hybrid networking: Transit Gateway (centralized hub), Subnets (centralized network ownership, decentralized workload deployment), Route 53 Resolver rules (shared hybrid DNS forwarding), License Manager licenses, Network Firewall policies. OU-targeted RAM shares for dynamic membership.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Sharing a Transit Gateway",
+          "url": "https://docs.aws.amazon.com/vpc/latest/tgw/tgw-sharing.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb016",
+      "scenario": "A team's Direct Connect bill includes egress data transfer charges. They want to understand what's billed and how to optimize.",
+      "question": "Which statement about DX data transfer is CORRECT?",
+      "choices": [
+        "All Direct Connect traffic is included in the monthly port-hour fee with no per-GB charge in either direction. The flat-rate billing model is what makes DX attractive for high-throughput workloads compared to internet egress, with the port-hour fee covering all data movement",
+        "Direct Connect egress is free; only ingress is billed because AWS encourages cloud egress and applies the standard cloud-out pricing model. The DX-specific pricing inverts the normal egress-billing pattern to incentivize cloud-to-on-prem data movement",
+        "Cross-region DX traffic over Direct Connect Gateway is double-billed: once as DX egress and once as inter-region data transfer. This is a common surprise on the AWS bill because customers often assume DCG eliminates the inter-region charge, but the AWS billing model accumulates both line items",
+        "Direct Connect EGRESS (out from AWS to on-prem) is billed per GB at the DX data transfer rate (lower than internet egress); INGRESS (from on-prem to AWS) is free; cross-region traffic over DCG follows the source region's DX rate; AWS public-service traffic over Public VIF also at DX rate"
+      ],
+      "correct": 3,
+      "explanation": "Direct Connect billing model:\n\u2022 PORT HOUR FEE: per DX connection (1G/10G/100G) per hour. Fixed monthly cost.\n\u2022 DATA TRANSFER OUT (egress, AWS \u2192 on-prem): per GB rate. LOWER than internet egress. Charged in source AWS region.\n\u2022 DATA TRANSFER IN (ingress, on-prem \u2192 AWS): FREE.\n\u2022 INTER-REGION via DCG: data leaves origin region's DX, no double-billing for inter-region; the source region's DX rate applies.\n\u2022 PUBLIC VIF: AWS public service traffic flows at DX egress rate (cheaper than internet).\n\u2022 Optimization: place workloads in the same region as your DX termination to avoid cross-region inflation; use Public VIF for AWS API traffic; consolidate egress destinations.\n\nB, C, D have factual errors.",
+      "pattern": "DX cost optimization: choose DX location near your on-prem (lower latency, no inter-region uplift), use Public VIF for AWS API egress, compress data where applicable, monitor with Cost and Usage Report data-transfer line items, evaluate hosted DX (sub-1G) for small egress volumes.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Direct Connect pricing",
+          "url": "https://aws.amazon.com/directconnect/pricing/"
+        }
+      ]
+    },
+    {
+      "id": "hyb017",
+      "scenario": "A company has two Direct Connect circuits at two different DX locations and wants active-active load distribution from on-prem to AWS, with automatic failover if one circuit fails.",
+      "question": "Select the TWO BGP configurations required to make TWO Direct Connect circuits operate active-active with sub-minute failover.",
+      "choices": [
+        "Static routes on both DX circuits pointing to the same VPC, with weighted Route 53 records distributing DNS queries across the two circuits' egress IPs",
+        "BGP timers tuned for fast convergence (e.g., keepalive 10s, holdtime 30s; or BFD for sub-second failure detection) so a circuit failure is detected and routes withdrawn within seconds",
+        "BGP with MED set to a low value on the preferred circuit and high MED on the other \u2014 MED preference creates a deterministic primary/secondary pattern across the two circuits",
+        "BGP with EQUAL-COST MULTI-PATH (ECMP) \u2014 both DX circuits advertise the same prefixes with the same AS path length so traffic load-balances across both circuits",
+        "BGP with AS-path prepending on one circuit to make it the secondary, and no prepending on the other so it's primary \u2014 this provides active-passive failover within seconds"
+      ],
+      "explanation": "(D) ECMP is the routing primitive for active-active load distribution across multiple DX circuits with equal AS-path. (B) Aggressive BGP timers (or BFD) provide the sub-minute failure detection needed for the active-active failover behavior. Wrong: (E) AS-path prepending creates active-passive (not the goal). (C) MED also creates active-passive preference. (A) Static routes don't support the BGP-driven failover behavior; Route 53 doesn't operate at the routing layer.",
+      "pattern": "Active-active DX = BGP ECMP + BFD/aggressive BGP timers for fast convergence.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Direct Connect BGP redundancy",
+          "url": "https://docs.aws.amazon.com/directconnect/latest/UserGuide/redundant_connections.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "hyb018",
+      "scenario": "A team is designing IP addressing for 200 VPCs. They want to avoid CIDR overlap with on-prem networks (10.0.0.0/8 in use) and ensure VPC CIDRs are assignable centrally.",
+      "question": "Which AWS feature SUPPORTS centralized IP address management?",
+      "choices": [
+        "AWS VPC IP Address Manager (IPAM) \u2014 centrally plan, allocate, monitor, and audit IP addresses across multiple AWS accounts and VPCs; pool-based allocation hierarchy (e.g., top-level pool 100.64.0.0/10 \u2192 regional pools \u2192 account/team pools); auto-allocate VPC CIDRs from pools; integrates with Organizations",
+        "VPC manual CIDR planning in a spreadsheet maintained by the network team \u2014 IPAM is not a service AWS provides; manual planning is the standard practice for multi-account CIDR governance. The spreadsheet tracks allocations, reservations, and overlaps, with periodic audits to reconcile against actual VPC configurations",
+        "AWS Route 53 with the IP-allocation feature \u2014 Route 53 manages both DNS and IP allocations centrally via the Route 53 IP-allocation extension. Configure CIDR pools in the Route 53 console and the service auto-allocates VPC CIDRs from the appropriate pool when VPCs are created",
+        "AWS Resource Access Manager (RAM) IP-pool sharing \u2014 RAM shares CIDR blocks across accounts; each account requests an allocation from the shared pool and RAM tracks utilization per account. The pool hierarchy is defined in the central account and shared via RAM share invitations"
+      ],
+      "correct": 0,
+      "explanation": "AWS VPC IP Address Manager (IPAM):\n\u2022 Centralized IP address planning service.\n\u2022 POOLS: hierarchical (top-level pool \u2192 regional pools \u2192 development/production pools \u2192 per-account pools).\n\u2022 AUTO-ALLOCATE: VPCs can request a CIDR from a specific pool; IPAM allocates from available space; tracks usage.\n\u2022 Avoid overlaps: configure IPAM to prevent overlapping allocations within a pool.\n\u2022 AUDIT: history of allocations; alerts on near-exhaustion; cost dashboards.\n\u2022 ORG-WIDE: configure across the AWS Organization.\n\u2022 Integrates with on-prem IPAM via BYOIP or import.\n\nB: RAM doesn't share CIDR pools (different abstraction). C: spreadsheets are the pre-IPAM manual approach (error-prone). D is fabricated.",
+      "pattern": "IP planning: use IPAM for org-wide IP plan; reserve dedicated CIDR ranges for AWS distinct from on-prem (e.g., 100.64.0.0/10 reserved by IANA for shared address space, often used in cloud); plan for transit, inspection, egress VPCs separately; use /16 or /20 per VPC depending on workload size; document.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS VPC IPAM",
+          "url": "https://docs.aws.amazon.com/vpc/latest/ipam/what-it-is-ipam.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb019",
+      "scenario": "A team's hybrid environment uses Site-to-Site VPN currently. They evaluate migrating to AWS PrivateLink for specific service exposure: their on-prem clients need to call a specific Lambda-fronted API in AWS, and they don't want to expose the entire VPC.",
+      "question": "Can PrivateLink replace S2S VPN for this use case, and what's the architecture?",
+      "choices": [
+        "Yes \u2014 eliminate the VPN entirely and use PrivateLink as the only hybrid connectivity; PrivateLink's tunnel mode replaces S2S VPN with better performance because the PrivateLink path uses the AWS backbone end-to-end without the IPsec encryption overhead",
+        "No \u2014 PrivateLink is exclusively for VPC-to-VPC service exposure within AWS; on-prem clients cannot use PrivateLink endpoints because the endpoints are bound to a VPC and not reachable from outside. On-prem must continue using S2S VPN or DX with no PrivateLink path",
+        "Yes \u2014 for specific service exposure, expose the API via PrivateLink: API behind an NLB in AWS, NLB fronted by an Endpoint Service; on-prem reaches the Endpoint Service via an Interface VPC Endpoint in their hybrid VPC (the VPC connected to on-prem via DX/VPN); on-prem clients resolve the endpoint's private DNS and call as if local; only the specific service is exposed, not the whole VPC",
+        "Yes, but only if the on-prem clients run the AWS PrivateLink agent which establishes a TLS tunnel from on-prem directly to the AWS Endpoint Service. The agent runs on each on-prem host and presents the AWS service as a local endpoint, eliminating the need for the S2S VPN tunnel"
+      ],
+      "correct": 2,
+      "explanation": "PrivateLink + hybrid pattern:\n\u2022 Service producer in AWS: API behind Network Load Balancer; create VPC Endpoint Service pointing at NLB.\n\u2022 Service consumer (on-prem): consumer's hybrid VPC (the one connected to on-prem) creates an Interface VPC Endpoint to the Endpoint Service.\n\u2022 On-prem clients connect via DX/VPN to the hybrid VPC and reach the Interface Endpoint as a private IP in their own VPC.\n\u2022 Only the specific service is exposed (not broad VPC reachability).\n\u2022 On-prem can resolve the endpoint's private DNS (configure forwarding from on-prem DNS to AWS Resolver inbound endpoint).\n\nB is wrong: this hybrid pattern is widely supported. C: PrivateLink doesn't replace VPN for hybrid; you still need DX/VPN as the underlying transport from on-prem to the hybrid VPC. D is fabricated.",
+      "pattern": "PrivateLink hybrid: producer (API in AWS) exposes via Endpoint Service; consumer (hybrid VPC connected to on-prem) creates Interface Endpoint; on-prem reaches via DX/VPN \u2192 hybrid VPC \u2192 endpoint. Reverse pattern (on-prem service exposed to AWS consumers) uses an NLB in a hybrid VPC pointing to on-prem IPs. Useful for B2B and partner integrations.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS PrivateLink for hybrid",
+          "url": "https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-share-your-services.html"
+        }
+      ]
+    },
+    {
+      "id": "hyb020",
+      "scenario": "A company is debating Cloud WAN vs Transit Gateway peering for a new global architecture. They have 8 regions, 50 VPCs total, segmentation requirements, and SD-WAN partners terminating.",
+      "question": "Which guidance is CORRECT?",
+      "choices": [
+        "Cloud WAN is always preferable for any multi-region architecture; AWS deprecated Transit Gateway when Cloud WAN became GA and existing TGW deployments must migrate to Cloud WAN within the deprecation window; Cloud WAN's policy model is a strict superset of TGW's capabilities",
+        "Cloud WAN and Transit Gateway are functionally identical at the AWS service level \u2014 they share the same underlying global routing infrastructure; choose between them based on regional pricing differences and local operations team familiarity rather than feature capability",
+        "Cloud WAN is preferable when: many regions (5+), policy-driven segmentation needs are complex, SD-WAN integration is desired, unified Network Manager visibility matters, declarative network management is preferred. TGW + TGW peering is preferable when: few regions (1-3), simpler topology, existing TGW investment, prefer imperative/manual control. They are not mutually exclusive \u2014 Cloud WAN can use existing TGWs as Connect attachments",
+        "Transit Gateway is always preferable; Cloud WAN adds operational complexity and cost without measurable benefits over a properly-designed TGW + Direct Connect Gateway architecture; Cloud WAN is positioned for customers without existing TGW investment, not for migration"
+      ],
+      "correct": 2,
+      "explanation": "Cloud WAN vs TGW decision:\n\nCLOUD WAN strengths:\n\u2022 Many regions (5+), declarative policy (JSON network policy document)\n\u2022 Unified visibility (Network Manager dashboard)\n\u2022 Built for SD-WAN integration via Connect attachments\n\u2022 Centralized segmentation across regions via segments + sharing\n\u2022 Fewer moving parts to manage as you scale globally\n\nTGW + TGW PEERING strengths:\n\u2022 Mature, well-understood\n\u2022 Imperative control (manual route table tuning)\n\u2022 Smaller blast radius if you're only in 1-3 regions\n\u2022 Lower cost for small footprints\n\u2022 You may already be operating it\n\nThey COEXIST: Cloud WAN core network can attach to existing TGWs (via Connect peering). Migration is incremental.\n\nB: TGW is not deprecated; both services are first-class. C is wrong: Cloud WAN provides material benefits at scale. D is wrong: they have different feature sets.",
+      "pattern": "Network architecture decision: 1 region or 1-3 regions, simpler \u2192 TGW. 5+ regions, declarative policy, SD-WAN heavy, complex segmentation \u2192 Cloud WAN. Coexist during migration. Either way: inspection VPC pattern with Network Firewall, centralized DNS via Resolver, IPAM for IP planning, RAM for cross-account sharing.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Cloud WAN vs Transit Gateway",
+          "url": "https://docs.aws.amazon.com/network-manager/latest/cloudwan/what-is-cloudwan.html"
+        }
+      ]
+    }
+  ]
+}

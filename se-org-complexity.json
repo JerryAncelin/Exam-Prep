@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Organizational Complexity",
+    "id": "org-complexity",
+    "difficulty": "expert",
+    "description": "AWS Organizations, Control Tower, SCPs, RCPs, CloudTrail Org, Service Catalog, RAM. Multi-account governance at scale."
+  },
+  "questions": [
+    {
+      "id": "orgc001",
+      "scenario": "A 400-account AWS Organization has an SCP at the root denying s3:DeleteBucket for everyone. A developer in a sandbox account is granted AdministratorAccess via IAM Identity Center and attempts to delete a bucket they own. The action fails. The security team is asked to explain why an admin can't delete their own bucket.",
+      "question": "What is the AUTHORITATIVE explanation?",
+      "choices": [
+        "SCPs do not grant permissions; they set a maximum permissions boundary on the organization. The effective permission is the intersection of SCPs and identity policies \u2014 even root and AdministratorAccess cannot exceed what SCPs allow",
+        "Control Tower applies a mandatory guardrail that prevents bucket deletion across all enrolled accounts, and the SCP is just a visible representation of that guardrail",
+        "S3 bucket policies in the sandbox account explicitly deny DeleteBucket to all federated principals, and bucket policies always take precedence over SCPs",
+        "AdministratorAccess is overridden by IAM Identity Center session policies which apply a more restrictive set of permissions to all federated users by default"
+      ],
+      "correct": 0,
+      "explanation": "SCPs are filters, not grants. They define the MAXIMUM permissions any principal in an account can have, including the root user and roles with AdministratorAccess. The effective permission is always the INTERSECTION of (SCPs) \u2229 (identity policies) \u2229 (resource policies) \u2229 (permission boundaries) \u2229 (session policies). An SCP-deny is unconditionally final \u2014 no IAM grant can override it.\n\nA is wrong: Identity Center session policies further restrict but aren't the cause here. C is wrong: SCPs are not bypassed by bucket policies; both must allow. D is conflating: Control Tower may USE SCPs as the implementation of guardrails, but the guardrail's effect is still through the SCP mechanism.",
+      "pattern": "SCP semantics: filters not grants; deny is final; intersection model. The management account is exempt from SCPs (which is why you should never run workloads there). Root user in member accounts is NOT exempt. Use SCPs for preventive controls org-wide; combine with Config rules for detection and Audit Manager for evidence.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "How SCPs work",
+          "url": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_evaluation.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc002",
+      "scenario": "An organization needs to prevent S3 buckets from being made public. The team is debating between an SCP and a Resource Control Policy (RCP). They want to understand the precise difference for resource-level enforcement.",
+      "question": "Select the TWO statements that correctly distinguish SCPs from RCPs.",
+      "choices": [
+        "RCPs require Control Tower to be enabled in the organization, while SCPs work with Organizations alone",
+        "RCPs can deny actions performed by principals OUTSIDE the organization (e.g., another AWS account or anonymous request), which SCPs cannot \u2014 SCPs only constrain principals WITHIN the organization",
+        "SCPs apply to IAM principals (users, roles) within accounts in the organization scope; RCPs apply to supported resources (S3, SQS, KMS, Secrets Manager, STS) regardless of who calls them, including external principals",
+        "SCPs only support deny statements while RCPs support both allow and deny statements explicitly",
+        "SCPs and RCPs are functionally identical; RCPs are simply the new naming convention introduced in 2024 to replace SCPs"
+      ],
+      "correctMulti": [
+        1,
+        2
+      ],
+      "explanation": "SCPs and RCPs are complementary, not alternatives. SCPs constrain what PRINCIPALS in your accounts can do. RCPs constrain what can be done TO your RESOURCES, regardless of who's calling \u2014 including cross-account access and external principals. For 'no public S3 buckets,' you'd typically want BOTH: SCP to prevent your principals from making buckets public AND RCP to prevent the bucket itself from being made accessible to anonymous/external principals.\n\nB is wrong: they're functionally distinct, not renamed. D is wrong: both SCPs and RCPs are deny-by-default-allow filters; neither grants permissions. E is wrong: RCPs work in any AWS Organization with all-features enabled, no Control Tower required.",
+      "pattern": "Use SCP when: 'I want to limit what my employees / principals can do.' Use RCP when: 'I want to limit what can be done to my resources, by anyone \u2014 even external accounts.' RCPs currently support S3, SQS, KMS, Secrets Manager, and STS. Layer both for defense in depth (e.g., S3 public-access lockdown).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Resource control policies (RCPs)",
+          "url": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_rcps.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc003",
+      "scenario": "A company moved 50 accounts into Control Tower. The CISO wants the strictest preventive guardrail level applied to a new 'PCI' OU. The team is selecting which guardrails to enable. They notice some guardrails are marked 'Mandatory', some 'Strongly Recommended', and some 'Elective', with two enforcement types: Preventive and Detective.",
+      "question": "Select the TWO statements that are CORRECT about AWS Control Tower guardrails.",
+      "choices": [
+        "Mandatory guardrails are auto-applied to every account in every OU and cannot be disabled \u2014 they include both preventive (SCP-based) and detective (Config-rule-based) controls",
+        "All Control Tower guardrails are detective only; preventive enforcement requires customer-authored SCPs separate from the Control Tower framework",
+        "Strongly Recommended and Elective guardrails are opt-in and can be enabled per OU \u2014 they cover patterns Control Tower considers good practice but doesn't strictly enforce",
+        "Control Tower guardrails are enforced via IAM permission boundaries applied to all roles in member accounts; SCPs are not used",
+        "Control Tower's mandatory guardrails can be removed by detaching them from the OU via the Organizations console; the 'mandatory' label is informational only"
+      ],
+      "explanation": "(A) Mandatory guardrails are non-removable and combine SCP + Config rules. (C) Strongly Recommended / Elective are opt-in and per-OU. Wrong: (D) Guardrails use SCPs and Config, not permission boundaries. (E) Mandatory guardrails cannot be detached. (B) Control Tower includes both preventive (SCP) and detective (Config) guardrails by design.",
+      "pattern": "Control Tower guardrails: Mandatory (auto, SCP+Config) + Strongly Recommended/Elective (opt-in).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Control Tower guardrails reference",
+          "url": "https://docs.aws.amazon.com/controltower/latest/userguide/guardrails.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        2
+      ]
+    },
+    {
+      "id": "orgc004",
+      "scenario": "An organization has 200 accounts. They want to deploy an organization-wide CloudTrail trail that captures management events from all current and future accounts to a central S3 bucket in a 'log-archive' account. The bucket must reject any attempt to delete log objects, even by an account administrator with full CloudTrail permissions.",
+      "question": "Which combination is REQUIRED to achieve the tamper-evident requirement?",
+      "choices": [
+        "Enable per-account CloudTrail in every account, configure Cross-Region Replication on each S3 bucket to a central archive bucket, enable MFA Delete on the destination bucket",
+        "Enable Organization Trail with delivery to CloudWatch Logs in the management account, configure log group retention to 'Never expire', and rely on CloudWatch Logs immutability",
+        "Enable Organization Trail from the management account \u2192 centralized S3 bucket with bucket policy allowing s3:PutObject from the org trail principal, S3 Versioning enabled, S3 Object Lock in Compliance mode with retention period, KMS encryption with key policy locking out delete",
+        "Enable Organization Trail from any member account, use S3 Object Lock in Governance mode, allow privileged users in the log-archive account to bypass retention with the s3:BypassGovernanceRetention permission"
+      ],
+      "correct": 2,
+      "explanation": "For tamper-evident audit logging, the layers are: (1) Organization Trail at root captures all current and future accounts' management events. (2) Centralized S3 bucket in dedicated log-archive account isolates from workload-account access. (3) S3 Versioning preserves any version. (4) S3 Object Lock in COMPLIANCE mode (not Governance) means NO ONE \u2014 including root \u2014 can delete during retention; Governance mode allows privileged bypass. (5) KMS encryption with restrictive key policy adds layer.\n\nB is fragmented and brittle. C uses Governance mode which is bypassable \u2014 fails the requirement. D doesn't use S3, and CloudWatch Logs immutability claim is fabricated.",
+      "pattern": "Tamper-evident logging stack: dedicated log-archive account (no human users), Organization Trail (auto-includes new accounts), centralized S3 with deny-delete bucket policy, S3 Object Lock Compliance mode, KMS encryption with restrictive key policy, S3 access via specific roles only. CloudTrail Lake is the queryable layer on top.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Creating a trail for an organization",
+          "url": "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/creating-trail-organization.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc005",
+      "scenario": "A team needs to share a Transit Gateway, a Glue Data Catalog database, and a License Manager configuration with 80 specific accounts in their organization. They want to do this in the most maintainable way that auto-includes new accounts added to a particular OU.",
+      "question": "Which AWS Resource Access Manager (RAM) approach FITS?",
+      "choices": [
+        "Create one Resource Share per account-resource pair (240 shares total) and update the share whenever the OU membership changes; RAM does not support OU-level targeting",
+        "Use cross-account IAM roles in each consumer account that the central account assumes to push resource configurations \u2014 RAM is for sharing within a single account only",
+        "Create one Resource Share for each resource type and target a specific OU as the principal \u2014 RAM automatically includes new accounts added to that OU and removes accounts that leave it; no per-account share updates needed",
+        "Use AWS Service Catalog with a resource-share product type \u2014 Service Catalog is the only service that supports OU-level dynamic membership for cross-account resource sharing"
+      ],
+      "correct": 2,
+      "explanation": "AWS RAM supports targeting principals as: AWS account IDs, OUs, or the entire organization. When you share with an OU, RAM dynamically resolves membership \u2014 accounts added to the OU automatically receive access; accounts removed lose it. This is the maintainable, scalable pattern.\n\nB is incorrect: RAM supports OU-level targeting natively. C is wrong: Service Catalog is for product portfolios, not RAM-share dynamic targeting. D is wrong: RAM is the cross-account resource-sharing service.",
+      "pattern": "RAM share-with-OU pattern: define principal scope by OU, RAM auto-tracks membership. Supported resource types include Transit Gateway, VPC subnets, Route 53 Resolver rules, Glue Data Catalog, License Manager, EC2 Capacity Reservations, ACM Private CA, and ~40 others. Pair with Organizations + Control Tower OU structure aligned to governance needs.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Sharing your AWS resources",
+          "url": "https://docs.aws.amazon.com/ram/latest/userguide/getting-started-sharing.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc006",
+      "scenario": "A company's 'data-engineering' OU has an SCP that DENIES rds:DeleteDBInstance with no conditions. A data engineer is testing in a sandbox account in that OU and needs to delete a test RDS instance one time. The CCoE wants to grant this SPECIFIC deletion without removing the SCP.",
+      "question": "Select the TWO valid approaches.",
+      "choices": [
+        "Move the sandbox account temporarily to a different OU that doesn't have the deny SCP, perform the deletion, then move it back",
+        "Add an exception to the SCP using a Condition with aws:PrincipalArn matching the data engineer's specific role ARN, allowing the action only for that principal",
+        "Disable the SCP at the organization root level temporarily, perform the deletion, then re-enable it",
+        "Have the management account user delete the RDS instance \u2014 the management account is not subject to SCPs",
+        "Attach an inline IAM policy with rds:DeleteDBInstance Allow to the engineer's role \u2014 IAM allows override SCPs"
+      ],
+      "correctMulti": [
+        0,
+        3
+      ],
+      "explanation": "Two valid approaches:\n\u2022 Move the account to a different OU temporarily (SCPs apply by OU/account; moving the account changes which SCPs apply).\n\u2022 Use the management account, which is exempt from SCPs (this is also why you should never run workloads in the management account).\n\nB is technically valid as a permanent SCP modification but the question asks for a one-time exception \u2014 modifying the SCP itself is heavyweight and creates ongoing exposure. D is plain wrong: IAM grants cannot override SCP denies (SCPs are filters). E disables the SCP for ALL accounts in scope \u2014 far more permissive than required.\n\nNote: B (condition-based exception) is technically possible but is a permanent change to the policy, not an 'exception' for one operation; the question's wording targets the operationally-clean one-time approaches.",
+      "pattern": "SCP exception patterns: (1) move account temporarily, (2) use management account (sparingly \u2014 workloads should never live there), (3) modify SCP with aws:PrincipalArn condition (permanent change), (4) restructure OUs so the SCP doesn't apply where you need exceptions. Never attempt to override an SCP from IAM \u2014 the deny is unconditionally final.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "SCP effects on permissions",
+          "url": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc007",
+      "scenario": "A company wants to standardize approved infrastructure patterns. Application teams should be able to self-service deploy approved templates (e.g., 'standard-3-tier-app', 'compliant-data-lake') with parameter constraints and version control, while preventing them from deploying unapproved infrastructure.",
+      "question": "Which AWS service is PURPOSE-BUILT for this 'paved road' pattern?",
+      "choices": [
+        "AWS Proton \u2014 Proton is the AWS service for self-service infrastructure with parameter constraints; Service Catalog has been deprecated in favor of Proton",
+        "AWS Service Catalog \u2014 curate approved CloudFormation/Terraform templates as 'products' with parameter constraints, version them, organize into portfolios, share portfolios across accounts via AWS Organizations integration; users can only deploy approved products",
+        "AWS CloudFormation StackSets with delegated administration \u2014 application teams deploy via StackSets which restrict template options to those approved by the central admin",
+        "AWS Systems Manager Documents (SSM Documents) \u2014 define approved automation runbooks that users execute via the AWS Console, with parameter validation and CloudTrail audit"
+      ],
+      "correct": 1,
+      "explanation": "AWS Service Catalog is purpose-built for the paved-road / self-service-with-guardrails pattern. Admins create 'products' (CloudFormation templates with parameter constraints and tag policies), group them into 'portfolios', and share portfolios with users/groups/accounts. End users (application teams) see ONLY approved products and can deploy them with the configured parameter ranges. Versions are tracked. Integrates with Organizations for cross-account portfolio sharing.\n\nB: SSM Documents are for operational automation, not infrastructure-as-a-product. C is fabricated: Service Catalog and Proton coexist (Proton targets containerized/serverless dev workflows, Service Catalog is broader). D: StackSets is for centrally-deploying-everywhere, not for end-user self-service.",
+      "pattern": "Self-service-with-guardrails: Service Catalog (products + portfolios) for CloudFormation-based infrastructure choices; Proton for environment-and-service templates targeted at developers (containerized/serverless); CDK custom constructs for code-first patterns; combine with SCPs to deny direct resource-creation API calls outside the catalog path.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Service Catalog Administrator Guide",
+          "url": "https://docs.aws.amazon.com/servicecatalog/latest/adminguide/introduction.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc008",
+      "scenario": "An organization with 150 accounts wants to enforce that all resources must have specific tags (CostCenter, Owner, Environment) with valid values from approved enumerations. They want to: (a) prevent untagged resource creation where possible, and (b) detect/remediate untagged existing resources.",
+      "question": "Select the TWO controls required for org-wide tag enforcement (preventive + detective).",
+      "choices": [
+        "Amazon Macie tag classification \u2014 Macie scans untagged S3 buckets and creates tags based on the bucket's content classification",
+        "AWS Config rule required-tags deployed via Conformance Pack at the org level for detective verification of existing resources, with EventBridge notifications on non-compliance",
+        "AWS Organizations Tag Policies (declarative tag rules with allowed values) + SCPs with aws:RequestTag and aws:TagKeys conditions to deny resource creation when mandatory tags are missing or have non-allowed values",
+        "AWS Trusted Advisor's tag-enforcement check, which flags untagged resources and triggers auto-remediation across the organization",
+        "AWS Resource Access Manager (RAM) shared tag policy that all accounts inherit automatically, providing org-wide tag enforcement without per-account configuration"
+      ],
+      "explanation": "(C) Tag policies enforce allowed values; SCPs with aws:RequestTag prevent resource creation without required tags. (B) Config required-tags rule provides detective verification. Wrong: (D) Trusted Advisor doesn't have an org-wide tag-enforcement check with auto-remediation. (E) RAM doesn't share tag policies. (A) Macie is for sensitive-data classification, not tag enforcement.",
+      "pattern": "Org tag enforcement = Tag Policies + SCP (preventive) + Config required-tags (detective).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Tag Policies",
+          "url": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_tag-policies.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "orgc009",
+      "scenario": "A company has 200 accounts. They want centralized AWS Backup with: a single backup plan applying to specific resources across all accounts, central monitoring of backup status, and the backup vaults locked so backups cannot be deleted within the retention period.",
+      "question": "Which AWS Backup features fit?",
+      "choices": [
+        "Configure AWS Backup in each account independently with locally-defined plans; use S3 Cross-Region Replication on the backup vaults to centralize copies in a hub account",
+        "Enable AWS Backup at the Organization level, designate a delegated administrator for AWS Backup, create cross-account backup plans applied to OUs via tags, enable AWS Backup Vault Lock in Compliance mode for write-once-read-many retention, use AWS Backup Audit Manager for compliance reporting",
+        "Use AWS Storage Gateway in each account to back up resources to a central S3 bucket; AWS Backup is for single-account use only",
+        "AWS Backup must run from the management account in each region; backup vaults cannot be locked but support MFA Delete which provides equivalent protection"
+      ],
+      "correct": 1,
+      "explanation": "AWS Backup supports organization-wide centralized management: (1) Organization-level enablement + delegated administrator (typically the audit/security-tooling account, not management). (2) Cross-account backup plans target resources by tags or by account/OU. (3) Vault Lock in COMPLIANCE mode = write-once-read-many; backups cannot be deleted before retention period, even by root. Governance mode is bypassable. (4) AWS Backup Audit Manager validates against frameworks (e.g., 'all RDS encrypted', 'min retention met') and produces reports.\n\nB describes per-account backup, missing centralization. C is wrong on multiple counts. D conflates Storage Gateway (hybrid storage) with Backup.",
+      "pattern": "Centralized backup architecture: AWS Backup at Org level + delegated admin (separate account from management), cross-account/cross-region plans, Vault Lock Compliance mode for immutability, Audit Manager for compliance reporting, EventBridge integration for failure alerts. Combine with Resilience Hub for resilience scoring.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Backup Vault Lock",
+          "url": "https://docs.aws.amazon.com/aws-backup/latest/devguide/vault-lock.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc010",
+      "scenario": "A company is consolidating two acquired subsidiaries into the parent's AWS Organization. Each subsidiary already has its own Organization. The team needs to understand which approaches AWS supports for combining Organizations.",
+      "question": "What is TRUE about combining AWS Organizations?",
+      "choices": [
+        "Organizations can be merged via Control Tower's landing-zone-merge feature which automatically maps OUs from one organization onto another and migrates SCPs",
+        "AWS provides an AWS Organizations Merge API that performs an atomic merge of two Organizations including all SCPs, OUs, and member accounts in a single operation",
+        "Organizations cannot be combined; each must remain separate, but consolidated billing can be configured across two Organizations using the AWS Billing Conductor service",
+        "AWS Organizations cannot be merged programmatically. To consolidate, you must remove member accounts from one Organization and invite them into the other. The original management account must be removed last (or its Organization deleted). Each removed account's resources, IAM, and CloudTrail are preserved"
+      ],
+      "correct": 3,
+      "explanation": "There is NO merge-Organizations operation. To combine: (1) From source Organization, REMOVE each member account (the account exits the Organization but retains all its resources, IAM, CloudTrail, etc.). (2) From destination Organization, INVITE the account; account accepts and joins. (3) Once all member accounts moved, the source management account either: deletes the (now empty) source Organization, or itself is removed and joined as a member. Plan carefully: SCPs, OUs, RAM shares, Control Tower enrollment all reset on transition.\n\nB, C are fabricated APIs/features. D is wrong: the only path is the remove-and-invite migration.",
+      "pattern": "Organization consolidation playbook: plan thoroughly (account ownership, SCP requirements, networking impact). Remove from source, invite to destination. Consolidated billing reverts during transition. Pre-build target OU structure and SCPs in destination. Use this same pattern for divestitures (account leaves Org \u2192 joins another).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Removing a member account from your organization",
+          "url": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_accounts_remove.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc011",
+      "scenario": "A regulated company needs to enforce that EC2 instances cannot be launched outside of two approved regions (us-east-1, us-west-2) by ANY principal in ANY account in their organization. The CISO wants this preventive, not detective.",
+      "question": "Which SCP construct ENFORCES the region restriction?",
+      "choices": [
+        "An SCP with Effect=Allow on actions in approved regions only \u2014 explicit allows scope down what principals can do because Allow statements at the SCP layer compound with identity-based Allow statements via intersection. Configuring Allow on us-east-1/us-west-2 permits only those regions",
+        "Configure AWS Config rules that detect resources created outside approved regions and use Config Auto-Remediation to delete them; SCPs cannot enforce regional restrictions because the policy evaluation engine doesn't expose request region as a constraint. Config's continuous evaluation plus auto-deletion provides the regional control",
+        "An SCP with Effect=Deny on all actions (\"*\") with a Condition: StringNotEquals on aws:RequestedRegion in [\"us-east-1\", \"us-west-2\"], with NotAction excluding global services (e.g., iam:*, cloudfront:*, route53:*, organizations:*) so global services aren't broken by the regional restriction",
+        "An IAM permission boundary applied to all roles in all accounts denying actions outside approved regions; SCPs do not support region restrictions because the aws:RequestedRegion condition key is reserved for identity-based and resource-based policies. Permission boundaries are the only org-wide region-restriction mechanism"
+      ],
+      "correct": 2,
+      "explanation": "Region restriction via SCP uses aws:RequestedRegion condition key. Critical detail: GLOBAL services (IAM, CloudFront, Route 53, Organizations, STS, etc.) make API calls to a single endpoint (often us-east-1) but conceptually aren't 'in' a region. A naive deny-all-outside-approved-regions SCP will break IAM and other globals. The fix: NotAction excluding global service prefixes, so the deny applies to regional services only.\n\nB: SCPs are deny filters, not allow grants \u2014 Allow without explicit Deny does nothing useful at scale. C is wrong: SCPs DO support region restrictions; permission boundaries are per-principal scope. D is detective only.",
+      "pattern": "Region-restriction SCP template: Deny *, Condition StringNotEquals aws:RequestedRegion [allowed list], NotAction [iam:*, cloudfront:*, route53:*, sts:*, organizations:*, support:*, waf:* and other global services]. Test in non-prod OU first. Combine with Config rule for detection of any slips.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Restrict regions with SCPs (example)",
+          "url": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_examples_general.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc012",
+      "scenario": "A team designs a multi-account architecture. They need to decide where to place: (a) the primary CloudTrail log destination, (b) Security Hub aggregation, (c) Backup vault central management, (d) AWS Config aggregator, and (e) workload accounts. The principle is blast-radius isolation.",
+      "question": "Which account-purpose mapping reflects AWS best practice?",
+      "choices": [
+        "One account per resource type \u2014 a CloudTrail-only account, a Security-Hub-only account, a Backup-only account, a Config-only account, plus separate workload accounts",
+        "Single workload account containing all environments with VPCs separated by tag, plus a separate billing-only account that holds the payer Organization",
+        "Management account: all centralized services (CloudTrail, Security Hub, Backup, Config) plus workload deployment for efficiency. Workload accounts: per-developer for fast iteration",
+        "Management account: Organizations + billing only, no workloads. Log Archive account: CloudTrail logs + Config snapshots S3 destination, restricted access. Audit/Security-Tooling account: Security Hub delegated admin + GuardDuty + Backup + Config aggregator. Workload accounts: per environment per business unit"
+      ],
+      "correct": 3,
+      "explanation": "AWS multi-account best practice (Organizations + Control Tower model):\n\u2022 MANAGEMENT account: Organizations admin, consolidated billing, IAM Identity Center config. NO workloads. Highly restricted human access. Cannot be removed/replaced easily.\n\u2022 LOG ARCHIVE account: receive-only for centralized logs (CloudTrail, Config snapshots, VPC Flow Logs). No workloads; very few human users. S3 with Object Lock + KMS.\n\u2022 AUDIT (security-tooling) account: delegated admin for Security Hub, GuardDuty, Macie, Detective, Inspector, Config aggregator, Backup. Security team's working surface.\n\u2022 WORKLOAD accounts: per environment (Dev/Staging/Prod) per BU/team. Blast-radius isolation.\n\nB violates the principle (workloads in management account). C lacks isolation. D is excessive granularity with no benefit.",
+      "pattern": "AWS Well-Architected multi-account: Management (no workloads), Log Archive (logs only), Audit (security tools), Network (shared TGW/networking), Workload accounts (per env per team). Add: Sandbox (dev experimentation, tight cost limits), Shared Services (DNS, AD, monitoring). Control Tower implements this opinionated structure.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Organizing your AWS environment using multiple accounts",
+          "url": "https://docs.aws.amazon.com/whitepapers/latest/organizing-your-aws-environment/organizing-your-aws-environment.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc013",
+      "scenario": "A company uses Control Tower and wants to customize the new accounts produced by Account Factory. Specifically: every new account must have a baseline VPC with specific CIDR, IAM roles for monitoring tools, and a CloudWatch agent install via SSM. They want this to apply automatically on account creation.",
+      "question": "Which AWS feature enables this customization?",
+      "choices": [
+        "Account Factory Customization (AFC) directly in the Control Tower console \u2014 the console UI provides a visual wizard for adding custom CloudFormation templates that run on new accounts",
+        "Control Tower mandatory guardrails \u2014 every new account inherits the parent OU's mandatory guardrails which include the VPC CIDR and IAM role configuration",
+        "Account Factory for Terraform (AFT) \u2014 IaC-driven account customization that runs Terraform modules on every Account Factory account creation; handles networking, IAM baselines, and SSM bootstrapping; AFT is the AWS-recommended path for Control Tower customization",
+        "AWS Config conformance packs \u2014 packs deploy automatically to new accounts and configure VPC, IAM, and SSM as part of the compliance baseline"
+      ],
+      "correct": 2,
+      "explanation": "Control Tower customization paths (current state):\n\u2022 ACCOUNT FACTORY FOR TERRAFORM (AFT) \u2014 full Terraform-driven customization, runs custom modules on each new account, supports global and per-account customizations. Recommended for IaC shops.\n\u2022 ACCOUNT FACTORY CUSTOMIZATIONS (AFC) \u2014 newer, lets you add CloudFormation/Terraform 'blueprints' through the Control Tower console, simpler than AFT.\n\u2022 CUSTOMIZATIONS FOR AWS CONTROL TOWER (CfCT) \u2014 the older predecessor (CloudFormation StackSet-based). Still works.\n\nC: guardrails are enforcement controls (SCPs/Config rules), not provisioning. D: conformance packs are detective compliance rules.",
+      "pattern": "Control Tower customization layers: AFT (IaC, recommended for Terraform users), AFC (newer, easier), CfCT (legacy CloudFormation StackSet path). All wire into Account Factory's lifecycle so new accounts get the baseline applied automatically. For one-off changes, Service Catalog is a valid alternative.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Control Tower customization",
+          "url": "https://docs.aws.amazon.com/controltower/latest/userguide/customize-account-factory-accounts.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc014",
+      "scenario": "A company implementing ABAC (attribute-based access control) wants tags on IAM roles to drive permissions. Specifically: a developer's role has tag Project=Alpha; the developer should be able to access ONLY S3 buckets, KMS keys, and EC2 instances tagged Project=Alpha.",
+      "question": "Which IAM policy condition enables ABAC?",
+      "choices": [
+        "Condition: StringEquals { aws:RequestTag/Project: \"Alpha\" } \u2014 limits actions where the principal explicitly passes a Project=Alpha tag in the request, providing dynamic role access",
+        "Condition: StringEquals { aws:ResourceTag/Project: \"${aws:PrincipalTag/Project}\" } \u2014 matches the principal's Project tag against the resource's Project tag at evaluation time, granting access only when they match",
+        "Condition: StringEquals { aws:SourceArn: \"arn:aws:iam::*:role/*Project*Alpha*\" } \u2014 uses ARN wildcard matching to scope to roles whose names contain the project name",
+        "Condition: StringLike { saml:cn: \"Project_Alpha\" } \u2014 uses SAML claims from the federated principal to match the user's project assignment from the corporate IdP"
+      ],
+      "correct": 1,
+      "explanation": "ABAC pattern: condition keys aws:PrincipalTag/<Tag> (the calling principal's tag value) and aws:ResourceTag/<Tag> (the target resource's tag value). The expression aws:ResourceTag/Project = aws:PrincipalTag/Project means 'the principal's Project tag must match the resource's Project tag'. This single policy scales across many principals and resources without enumerating each. Combine with aws:TagKeys to enforce mandatory tags on resource creation.\n\nB uses RequestTag (the tag value being SET on the resource in the current request), which is for tag-on-create scenarios. C is wrong (ARN matching, not ABAC). D is misuse of SAML claims.",
+      "pattern": "ABAC building blocks: aws:PrincipalTag (tags on the calling identity), aws:ResourceTag (tags on the target resource), aws:RequestTag (tags being set in this request), aws:TagKeys (which tag keys are present in request). For ABAC at scale: tag principals via SAML attributes (corporate IdP \u2192 role tags), tag resources at creation, write policies that match them. SCPs can require tags (preventive); Config rules detect missing (detective).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "What is ABAC for AWS?",
+          "url": "https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction_attribute-based-access-control.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc015",
+      "scenario": "A company wants to centrally enable AWS GuardDuty across all 200 accounts in their organization, including auto-enrolling new accounts. The security team needs findings aggregated into one account where they triage and respond.",
+      "question": "Select the TWO actions to enable GuardDuty for the entire organization with the least operational overhead.",
+      "choices": [
+        "Enable GuardDuty only in the management account \u2014 GuardDuty automatically scans all member accounts in the organization through Organizations integration without per-account enrollment",
+        "Register a delegated administrator account (typically the audit/security-tooling account) for GuardDuty in AWS Organizations",
+        "Use AWS Security Hub instead of GuardDuty \u2014 Security Hub includes built-in GuardDuty functionality and only needs to be enabled in one account per region",
+        "From the delegated admin account, enable GuardDuty for the organization with auto-enable for all current and new accounts and selected protection plans (S3, EKS, RDS, Malware, Runtime Monitoring)",
+        "Enable GuardDuty in each account manually via CloudFormation StackSets; configure each account's GuardDuty to send findings to a central S3 bucket via EventBridge rules"
+      ],
+      "explanation": "(B) Delegated admin separates the security-team account from the management account. (D) Org-level enable from the delegated admin with auto-enable covers current and new accounts and the protection plans in one configuration. Wrong: (E) StackSets per-account is more operational overhead than the delegated-admin org-level approach. (C) Security Hub doesn't replace GuardDuty. (A) Management-account-only doesn't scan member accounts.",
+      "pattern": "Org-wide GuardDuty = delegated admin + org-level enable with auto-enable.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Managing GuardDuty accounts with AWS Organizations",
+          "url": "https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_organizations.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "orgc016",
+      "scenario": "A company's CCoE wants to enforce that ALL S3 buckets across the organization MUST: (a) have public access blocked at the account level, (b) be encrypted with SSE-KMS using a CMK from a specific KMS key alias, (c) deny insecure (non-TLS) connections. The enforcement must work for both NEW and EXISTING buckets.",
+      "question": "Select the TWO mechanisms that provide PREVENTIVE enforcement.",
+      "choices": [
+        "AWS Trusted Advisor's S3 security checks running with the auto-remediation feature enabled at the organization level",
+        "AWS Config managed rules s3-bucket-public-access-prohibited, s3-bucket-server-side-encryption-enabled, s3-bucket-ssl-requests-only with auto-remediation to fix non-compliant buckets",
+        "S3 Block Public Access enabled at the ACCOUNT level via an SCP that denies s3:PutAccountPublicAccessBlock changes \u2014 and a Resource Control Policy (RCP) denying s3:PutObject when aws:SecureTransport is false",
+        "An SCP that denies s3:CreateBucket and s3:PutBucketEncryption actions when the request does not include the required KMS key, combined with an SCP denying s3:PutBucketPublicAccessBlock changes that disable public access blocking",
+        "S3 Storage Lens with the security operational best-practices configuration applied across the organization \u2014 Storage Lens automatically enforces the security baseline on every bucket"
+      ],
+      "correctMulti": [
+        2,
+        3
+      ],
+      "explanation": "PREVENTIVE controls block actions at the API level. Both A and C are preventive:\n\u2022 A: SCPs deny resource-creation/modification API calls without required parameters (KMS key, public-access-block configuration intact).\n\u2022 C: SCP locks the account-level Block Public Access config; RCP denies actions on the BUCKET (resource-level) when traffic isn't TLS \u2014 this last covers existing buckets too because RCPs apply to the resource regardless of how the principal got there.\n\nB is detective + remediative (after-the-fact). D: Storage Lens is observability/analytics, not enforcement. E: Trusted Advisor provides recommendations, not enforcement.",
+      "pattern": "S3 governance defense-in-depth: (1) Account-level S3 Block Public Access (preventive, blanket), (2) SCP locking the account-level setting, (3) RCP on buckets denying anonymous/external access and non-TLS, (4) bucket policy with explicit deny on insecure transport, (5) default encryption with KMS, (6) Config rules detect any drift, (7) auto-remediation for slips, (8) Macie for PII discovery.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Blocking public access to your Amazon S3 storage",
+          "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc017",
+      "scenario": "An organization wants to ensure no one in any member account can accidentally or maliciously: disable CloudTrail logging, modify CloudTrail trails, stop AWS Config recorders, disable GuardDuty, or delete the Log Archive S3 bucket.",
+      "question": "Which SCP pattern PROTECTS these critical controls?",
+      "choices": [
+        "AWS Config conformance pack with the OperationalBestPractices template \u2014 conformance packs prevent the listed actions when applied to the organization because the pack's rules include continuous evaluation plus automatic remediation that reverses any disabling action within seconds of detection",
+        "An SCP allowing only specific cloudtrail and config actions for the management account \u2014 restricting capabilities rather than denying actions. The Allow-only approach is more conservative than Deny because new sensitive actions added by AWS automatically fall outside the allow list and are blocked by default",
+        "An SCP at the organization root or appropriate OU with Effect=Deny on actions like cloudtrail:StopLogging, cloudtrail:DeleteTrail, cloudtrail:UpdateTrail, config:DeleteConfigurationRecorder, config:StopConfigurationRecorder, guardduty:DeleteDetector, guardduty:DisassociateMembers, plus the Log Archive bucket protected via a bucket policy denying delete actions to anyone except a specific role",
+        "An IAM permission boundary applied to all roles in all accounts denying these actions \u2014 boundaries cap maximum permissions and provide org-wide enforcement when deployed via StackSets to every account. The boundary takes precedence over the principal's own identity policies, providing defense-in-depth against compromised admin credentials"
+      ],
+      "correct": 2,
+      "explanation": "Control-plane protection SCP pattern: explicitly deny the destructive/disabling actions on logging, monitoring, and audit services. Critical actions to deny: cloudtrail:StopLogging, cloudtrail:DeleteTrail, cloudtrail:UpdateTrail, cloudtrail:PutEventSelectors, config:Delete*, config:Stop*, guardduty:Delete*, guardduty:Disable*, securityhub:Disable*, macie:Disable*. Plus protect the Log Archive bucket itself via bucket policy denying s3:DeleteBucket and s3:DeleteObject* except by an audited break-glass role.\n\nB: permission boundaries are per-principal, must be applied to every role individually; SCPs are simpler at org scope. C: conformance packs detect, not prevent. D: SCPs work via deny, not via narrow allow lists at scale.",
+      "pattern": "Critical-controls SCP: deny disabling/deleting CloudTrail, Config, GuardDuty, Security Hub, Macie, IAM Access Analyzer, plus protect the underlying Log Archive bucket. This is part of the Control Tower mandatory guardrail set. Test the SCP in a sandbox OU first; ensure your incident-response process accounts for break-glass.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Example SCPs for AWS Organizations",
+          "url": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_examples.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc018",
+      "scenario": "A team wants to deploy a CloudFormation template to specific accounts and regions across their organization. The template defines a Lambda monitoring agent. They need: (a) deploy to a defined OU, (b) auto-deploy to new accounts joining the OU, (c) handle drift detection.",
+      "question": "Which CloudFormation feature FITS?",
+      "choices": [
+        "CloudFormation StackSets with service-managed permissions (AWS Organizations integration) and auto-deployment enabled \u2014 deploys to specified OUs, auto-includes new accounts joining the OU, auto-removes when accounts leave; supports drift detection per stack instance",
+        "CloudFormation ChangeSets applied across accounts via cross-account IAM role assumption from a central pipeline \u2014 ChangeSets handle multi-account by chaining role assumptions",
+        "CloudFormation StackSets with self-managed permissions \u2014 requires you to create cross-account IAM roles in every target account manually; no auto-include for new accounts",
+        "AWS Service Catalog product portfolio shared with the OU \u2014 Service Catalog is the only mechanism for OU-targeted CloudFormation deployment with auto-include"
+      ],
+      "correct": 0,
+      "explanation": "CloudFormation StackSets has two permission models:\n\u2022 SELF-MANAGED: you pre-create AWSCloudFormationStackSetAdministrationRole in admin account and AWSCloudFormationStackSetExecutionRole in each target account.\n\u2022 SERVICE-MANAGED (recommended for Org-integrated): leverages AWS Organizations + service-linked roles; targets entire OUs with AUTO-DEPLOYMENT (auto-include new accounts joining the OU; optionally auto-remove on leave). Drift detection runs per stack instance.\n\nB describes self-managed accurately but explicitly says no auto-include. C: ChangeSets are for previewing changes within ONE stack, not multi-account distribution. D: Service Catalog uses StackSets under the hood for cross-account but the question is about CloudFormation directly.",
+      "pattern": "Multi-account deployment options: StackSets service-managed (auto-include via OU), StackSets self-managed (pre-2017 model), Service Catalog (catalog of products), CodePipeline cross-account stages (pull-based per pipeline run), Terraform with workspaces or AFT for IaC shops. Choose by team toolchain preference.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudFormation StackSets concepts",
+          "url": "https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/stacksets-concepts.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc019",
+      "scenario": "An organization's CCoE wants to centrally aggregate AWS Config compliance state across all 150 accounts so they can run dashboards and queries spanning the whole organization. They want this with minimal per-account configuration.",
+      "question": "Which AWS Config feature provides this aggregation?",
+      "choices": [
+        "Amazon DataZone with the Config catalog connector \u2014 DataZone catalogs and aggregates Config snapshots from each account into a unified business-level compliance view",
+        "AWS Config conformance packs \u2014 packs deployed to the organization automatically aggregate compliance findings into a central pack-level dashboard accessible from the management account",
+        "AWS CloudTrail Lake with the Config integration enabled \u2014 CloudTrail Lake's federated query model surfaces Config compliance state alongside CloudTrail audit data",
+        "AWS Config Aggregator \u2014 multi-account multi-region read-only aggregation; supports source as Organization (auto-includes all current/future accounts) or specific accounts; query via AWS Config console, CLI, or use Config Advanced Queries with SQL-like syntax across the aggregated data"
+      ],
+      "correct": 3,
+      "explanation": "AWS Config Aggregator collects Config data (resource inventory and compliance state) from multiple accounts and regions into a single aggregated view in one designated account. Configure source as 'My organization' to include all accounts (current and new) automatically. Query the aggregated data in the Config console, via the CLI, or with Config Advanced Queries (SQL-like syntax over a structured schema). Read-only \u2014 the aggregator doesn't change source-account Config configuration.\n\nB: conformance packs are sets of rules+remediation, not aggregation. C: CloudTrail Lake doesn't natively aggregate Config compliance state. D: DataZone is a data-governance product, not a Config aggregator.",
+      "pattern": "Cross-account/region observability stack: Config Aggregator (compliance state), CloudWatch Cross-Account Observability (metrics/logs/traces), CloudTrail Lake (audit query), Security Hub (findings aggregation), Cost Explorer + CUR (cost). All work with delegated admin pattern.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Multi-Account Multi-Region Data Aggregation",
+          "url": "https://docs.aws.amazon.com/config/latest/developerguide/aggregate-data.html"
+        }
+      ]
+    },
+    {
+      "id": "orgc020",
+      "scenario": "A company is structuring their OU hierarchy. They debate two approaches: (1) by environment (Dev OU, Staging OU, Prod OU) with business units as accounts inside each, (2) by business unit (BU1 OU, BU2 OU) with environments as accounts inside each. They want to apply different SCPs by environment AND have business-unit-level cost reporting.",
+      "question": "Which structuring guidance is CORRECT?",
+      "choices": [
+        "Structure OUs by what most needs different SCPs/guardrails \u2014 typically environment (Dev/Staging/Prod) \u2014 because OUs primarily exist to apply policy. Use TAGS (Project, BU, CostCenter) for cost attribution and ABAC, since tags can cross OU boundaries and enable per-BU rollups via Cost and Usage Report and Cost Categories",
+        "Structure OUs by business unit always; environments are organizational concerns and shouldn't influence the OU hierarchy. Use SCPs with aws:PrincipalTag conditions to apply environment-specific policies within each BU OU",
+        "Use a flat OU structure with no nesting and rely entirely on tags for both policy and cost reporting; nested OUs add complexity without benefit",
+        "Structure OUs hierarchically with BU as the top level and environment as a sub-OU under each BU; this provides both BU isolation and environment-specific SCPs without compromise"
+      ],
+      "correct": 0,
+      "explanation": "AWS guidance: 'OUs are for grouping accounts that need the same SCPs / preventive controls.' The OU hierarchy should reflect POLICY DIFFERENCES, not org-chart aesthetics. Most companies have stronger policy differentiation by ENVIRONMENT (production needs strict change control, dev allows experimentation) than by BU. So Dev/Staging/Prod as top-level OUs is common. For cost attribution, use TAGS \u2014 they cross OUs cleanly, and Cost Categories + CUR + QuickSight handle BU-level rollups.\n\nC is technically valid but multiplies the number of OUs (BU \u00d7 env) which makes SCP management harder. B and D have specific weaknesses (B uses tag-based SCPs which work but are complex; D loses OU benefits entirely).",
+      "pattern": "OU structure heuristics: group by SCP need (usually environment); use tags for cost attribution and ABAC; consider sub-OUs only when the SCP differentiation justifies them; typical structure (Control Tower default): Security OU (Log Archive + Audit), Workloads OU (Dev / Staging / Prod sub-OUs), Sandbox OU, Suspended OU, Policy Staging OU. Document the rationale for each OU's existence.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Recommended OUs and accounts",
+          "url": "https://docs.aws.amazon.com/whitepapers/latest/organizing-your-aws-environment/recommended-ous-and-accounts.html"
+        }
+      ]
+    }
+  ]
+}

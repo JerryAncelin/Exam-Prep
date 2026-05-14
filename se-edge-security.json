@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Edge Security",
+    "id": "edge-security",
+    "difficulty": "expert",
+    "description": "CloudFront, WAF, Shield Standard/Advanced, Firewall Manager, Network Firewall. DDoS, OWASP, bot management, edge protection."
+  },
+  "questions": [
+    {
+      "id": "edge001",
+      "scenario": "A team's public web application is suffering an HTTP-flood DDoS attack: 10 million requests/second from distributed IPs targeting the login endpoint. The application is fronted by CloudFront \u2192 ALB \u2192 ECS. The on-call engineer must mitigate.",
+      "question": "Select the TWO components that together form the AWS-recommended DDoS mitigation stack.",
+      "choices": [
+        "Block ALL traffic at the ALB security group level until the attack subsides; use CloudWatch alarms to identify the attack window and manually allow traffic afterward",
+        "Increase the ALB's instance class size to handle more requests; the ALB cannot be DDoS'd if it has sufficient capacity",
+        "AWS WAF on CloudFront with rate-based rules (e.g., 2000 req/5min per IP), AWSManagedRulesCommonRuleSet (OWASP Top 10), AWSManagedRulesKnownBadInputsRuleSet, and Bot Control managed rule group",
+        "Shield Advanced for L3/L4 absorption + 24/7 SRT (Shield Response Team) support \u2014 Advanced provides DDoS-cost-protection credits and direct engineer engagement during attacks",
+        "Disable CloudFront and route traffic directly to the ALB so the ALB's WAF rules can directly mitigate \u2014 CloudFront's caching makes WAF less effective"
+      ],
+      "explanation": "(C) WAF on CloudFront with the right managed rules + rate limiting is the L7 protection layer. (D) Shield Advanced provides L3/L4 DDoS protection + cost protection + SRT support \u2014 together with CloudFront's edge absorption capacity. Wrong: (E) Bypassing CloudFront removes the edge absorption layer entirely. (A) Blackholing all traffic ends the attack but also ends legitimate service. (B) ALBs scale horizontally; sizing isn't a DDoS defense.",
+      "pattern": "DDoS stack = CloudFront + WAF (L7) + Shield Advanced (L3/L4).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Shield Advanced and DDoS protection",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/ddos-protections-by-resource-type.html"
+        }
+      ],
+      "correctMulti": [
+        2,
+        3
+      ]
+    },
+    {
+      "id": "edge002",
+      "scenario": "A company is debating Shield Standard vs Shield Advanced. They want to understand precisely what each provides.",
+      "question": "Select the TWO statements that correctly distinguish Shield Standard and Shield Advanced.",
+      "choices": [
+        "Shield Standard provides L7 application-layer DDoS protection equivalent to Shield Advanced; Advanced only adds support tooling, not technical protections",
+        "Shield Standard requires manual enablement per resource via the AWS console; default-enabled protection only applies to Route 53 hosted zones",
+        "Shield Standard is automatically enabled for all AWS customers at no extra cost and provides L3/L4 DDoS protection (SYN floods, UDP reflection) for CloudFront, Route 53, and Global Accelerator",
+        "Shield Advanced replaces AWS WAF \u2014 once Advanced is enabled, WAF rules are auto-managed and the customer cannot define custom rules",
+        "Shield Advanced is a paid subscription ($3000/month per organization, plus 1-year commit, plus data charges) that adds: enhanced L3/L4/L7 detection, near-real-time visibility, cost protection (refund of scale-out costs during attack), 24/7 SRT (Shield Response Team) access, advanced WAF managed rules included, and protection for Elastic IPs, ALB, NLB, CloudFront, Route 53, Global Accelerator"
+      ],
+      "correctMulti": [
+        2,
+        4
+      ],
+      "explanation": "Shield Standard vs Advanced:\n\u2022 STANDARD: free, always-on, default. Protects all CloudFront, Route 53, Global Accelerator (and any AWS service with public IP). L3/L4 DDoS (volumetric, state-exhaustion). Most common attack types covered.\n\u2022 ADVANCED: paid ($3000/month per organization with 1-year commit + data fees beyond included transfer). Adds: enhanced detection algorithms, near-real-time attack visibility (Shield console + Global Threat Environment dashboard), COST PROTECTION (refund of scale-up costs incurred during attack \u2014 useful for long-running L7 attacks), 24/7 SRT contact via support ticket, additional protected resource types (ALB, NLB, EIPs), AWS WAF included for protected resources (no additional WAF cost), advanced managed rule sets.\n\nC is wrong (Standard is auto-enabled, no per-resource opt-in). D is wrong (Advanced doesn't replace WAF; they coexist). E is wrong (Advanced has technical advantages, not just support).",
+      "pattern": "Shield decision: Standard for general public services (free, always on). Advanced for: public-facing critical services with high attack risk (banks, gaming, popular apps), regulatory cost-protection needs, 24/7 SRT contract requirement. Subscribe at organization level for org-wide coverage; combine with Firewall Manager for centralized deployment.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Shield comparison",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/shield-chapter.html"
+        }
+      ]
+    },
+    {
+      "id": "edge003",
+      "scenario": "A team configures an AWS WAF web ACL with the AWSManagedRulesCommonRuleSet (CRS). The application starts returning 403 for legitimate requests with large file uploads.",
+      "question": "What is LIKELY happening, and what is the FIX?",
+      "choices": [
+        "AWS WAF doesn't support file uploads above 4 KB; replace WAF with AWS Network Firewall for upload-tolerant L7 inspection \u2014 Network Firewall has no body size limit and supports HTTP-aware rule sets equivalent to WAF for upload-heavy workloads",
+        "AWSManagedRulesCommonRuleSet automatically blocks all POST requests with bodies larger than 8 KB by default; disable the SizeRestrictions rule entirely from the rule group via the WAF console rule-group override settings to allow large file uploads to bypass body inspection",
+        "WAF managed rule groups have a 5-minute caching TTL on rule decisions; the rules will become permissive again automatically after the TTL expires for the affected source IPs, so legitimate uploads succeed on retry without configuration changes",
+        "AWSManagedRulesCommonRuleSet includes the SizeRestrictions_BODY rule which blocks request bodies larger than 8 KB (configurable up to 8 KB on default WAF associated to CloudFront, larger on regional WAF) \u2014 large file uploads exceed the limit. Fix: override the specific rule action to COUNT (so it logs but doesn't block), or move uploads to a separate WAF-less endpoint/pre-signed S3 upload"
+      ],
+      "correct": 3,
+      "explanation": "AWS WAF body size limits:\n\u2022 Default WAF body inspection: 8 KB on web ACLs associated with CloudFront, 8 KB on Regional resources (ALB) but configurable up to 64 KB.\n\u2022 AWSManagedRulesCommonRuleSet contains rule SizeRestrictions_BODY which blocks bodies that exceed inspection limit (since WAF can't see beyond and blocks on principle of safety).\n\u2022 Fix options:\n  - Override the rule action to COUNT (logs match but doesn't block) \u2014 accepts the risk that bodies beyond inspection limit aren't fully scanned.\n  - Use the configurable body size limit (Regional WAF up to 64 KB).\n  - Architect uploads through a different path: presigned S3 URLs (browser uploads directly to S3, bypassing WAF), or a dedicated upload subdomain with relaxed rules.\n\nB: don't disable the whole rule group; override specific rules. C is fabricated. D: WAF supports uploads with the right configuration.",
+      "pattern": "WAF + uploads pattern: presigned S3 PUT for large uploads (browser \u2192 S3 directly, no WAF in path; S3 enforces auth via the URL); for in-app uploads, configure WAF body size limit explicitly and override SizeRestrictions rule action to COUNT. Test rule changes in COUNT mode first, validate against real traffic, then move to BLOCK.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS WAF inspection limits",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/waf-rule-statement-fields-list.html"
+        }
+      ]
+    },
+    {
+      "id": "edge004",
+      "scenario": "A company wants to enforce that a CloudFront distribution can ONLY serve requests originating from their own domain (no hot-linking from other sites stealing bandwidth).",
+      "question": "Which CloudFront/WAF configuration ENFORCES the same-origin requirement?",
+      "choices": [
+        "WAF rule on CloudFront's web ACL: inspect the Referer header (or Origin header for CORS) and block requests where Referer doesn't match the allowed list of domains; combine with CloudFront signed URLs/cookies for stronger access control on private content; for static asset hot-link prevention, use a CloudFront response headers policy + S3 referer-based bucket policy on origin",
+        "Configure CloudFront's 'Allowed Domains' setting in the distribution's general configuration \u2014 only requests from the listed domains are served because the distribution refuses to respond to viewer requests for any host header outside the allowed list. The setting is enforced at the CloudFront edge before the request reaches origin",
+        "CloudFront geo-restriction with the 'same-origin' option enabled \u2014 automatically enforces requests come from the configured primary domain by inspecting the Referer header at edge and rejecting cross-origin loads. Configure the primary domain in the distribution settings and CloudFront blocks cross-domain hot-linking",
+        "Use AWS Shield Advanced \u2014 Advanced's WebACL-Lite rule set includes hot-link prevention as a default protection because Shield Advanced bundles standard origin-protection patterns. The hot-link rule blocks any request whose Referer is not from the protected domain"
+      ],
+      "correct": 0,
+      "explanation": "Hot-link prevention on CloudFront:\n\u2022 REFERER-BASED (weak): WAF rule inspecting Referer header. Block if Referer doesn't contain allowed domain. Note: Referer is client-set, easily spoofed; provides only casual deterrence.\n\u2022 ORIGIN/HOST-based: similar to Referer but for CORS-enforced cross-origin requests.\n\u2022 SIGNED URLS/COOKIES (strong): CloudFront signed URLs require time-limited tokens with policy (URL pattern, IP, expiry); bypass requires cracking the signing key. Use for premium content.\n\u2022 ORIGIN ACCESS CONTROL (OAC): keeps S3 origin private (only CloudFront can access), prevents direct-S3 hot-linking.\n\u2022 ORIGIN headers (custom secret header CloudFront \u2192 ALB) prevents direct-ALB bypass.\n\nB, C, D describe fabricated capabilities.",
+      "pattern": "CloudFront edge security stack: OAC (S3 origin private), custom origin secret header (ALB-only-from-CF), signed URLs/cookies (premium content), WAF Referer-based for casual hot-link prevention, geo-restriction (country block), Shield + WAF + Bot Control for DDoS/bot. Layer for defense in depth.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Restrict access to S3 with OAC",
+          "url": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html"
+        }
+      ]
+    },
+    {
+      "id": "edge005",
+      "scenario": "A team manages WAF web ACLs across 50 accounts. They want centralized rule management: define rules once, deploy everywhere; auto-include any new ALB created in any account; alert on rule violations.",
+      "question": "Select the TWO Firewall Manager capabilities required for centralized WAF management across the org.",
+      "choices": [
+        "Define a Firewall Manager policy that auto-attaches a specified web ACL to all matching resources (e.g., all ALBs with tag environment=prod), enforced from a Firewall Manager admin account",
+        "Configure Firewall Manager as a regional service per region \u2014 each region needs its own Firewall Manager admin account and policy set",
+        "Use AWS Config aggregator to deploy WAF web ACLs to every account; aggregator provides cross-account WAF management as a side-effect of config aggregation",
+        "Auto-apply the policy to NEW resources matching the criteria as they are created in any account in the organization, ensuring the central team's web ACL is always present without per-account work",
+        "Use AWS Resource Access Manager (RAM) to share a master web ACL across accounts; consumers attach the shared ACL to their resources directly"
+      ],
+      "explanation": "(A) Firewall Manager policies auto-attach web ACLs to matching resources, with central admin account control. (D) Auto-apply to NEW resources is the durability property \u2014 central team policies stay enforced as the org grows. Wrong: (C) Config aggregator doesn't deploy WAF ACLs. (E) RAM doesn't share web ACLs in the way described. (B) Firewall Manager is configured org-wide from a single admin account, not per-region admin.",
+      "pattern": "Org-wide WAF management = Firewall Manager policy + auto-apply to new resources.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Firewall Manager",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/fms-chapter.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "edge006",
+      "scenario": "A team's WAF logs show many requests from IP addresses in a known anonymizing service (Tor exits, public proxies). They want to block or challenge these specifically.",
+      "question": "Which WAF managed rule group HANDLES anonymizing IPs?",
+      "choices": [
+        "Both A and B \u2014 they cover different IP categories (anonymizing vs malicious) and are typically used together with different actions (CHALLENGE for anonymizing, BLOCK for known-malicious)",
+        "Use only AWS WAF Bot Control \u2014 Bot Control's IP reputation engine covers all anonymizing and malicious IPs in one rule group, replacing the need for AnonymousIpList or IPReputationList",
+        "AWSManagedRulesAnonymousIpList \u2014 managed rule group containing IP ranges of known anonymizing services (Tor exit nodes, hosting/colocation providers, public VPNs); attach to web ACL with action BLOCK or CHALLENGE; AWS updates the list continuously",
+        "AWSManagedRulesIPReputationList \u2014 separate rule group containing IPs flagged for malicious activity (botnets, scanners, attackers); often combined with AnonymousIpList for layered defense"
+      ],
+      "correct": 0,
+      "explanation": "AWS WAF AWS Managed Rule Groups (free tier):\n\u2022 AWSManagedRulesAnonymousIpList: known anonymizing IPs (Tor, hosting providers, public VPNs).\n\u2022 AWSManagedRulesIPReputationList: known-malicious IPs (Amazon's threat intel \u2014 bots, scanners, recent attackers).\n\u2022 These are SEPARATE rule groups for different categories.\n\u2022 Common pattern: BLOCK known-malicious IPs (high confidence); CHALLENGE anonymizing IPs (legitimate users on VPN should pass challenge; attackers won't bother).\n\nBot Control is a SEPARATE paid rule group (per-request fee) that adds bot-fingerprinting beyond just IP reputation \u2014 JavaScript challenge, browser checks, behavior analysis. Bot Control complements but doesn't replace IP reputation lists.\n\nA and B alone are partial; C is the layered correct answer. D is wrong (Bot Control adds behavior detection on top of IP reputation, doesn't replace it).",
+      "pattern": "WAF managed rule group stack (free tier): CommonRuleSet (OWASP/CRS), KnownBadInputsRuleSet (CVEs, known exploit patterns), IPReputationList (known-bad IPs), AnonymousIpList (anonymizing services), AdminProtectionRuleSet (block /admin paths), specific app rule sets (PHP, Linux, Windows, SQLi). Paid tier: Bot Control (basic + targeted bots), ATP (account takeover prevention).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS WAF managed rule groups",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-list.html"
+        }
+      ]
+    },
+    {
+      "id": "edge007",
+      "scenario": "A company's e-commerce site is being targeted by a sophisticated bot attempting credential-stuffing on the login endpoint and inventory-scraping on product pages. They want to block bots while not affecting real users.",
+      "question": "Which WAF feature is PURPOSE-BUILT for sophisticated bot management?",
+      "choices": [
+        "AWS WAF Bot Control \u2014 paid managed rule group with two tiers: Common (basic bot detection: scrapers, monitoring tools, public bot UAs) and Targeted (advanced: JavaScript challenges, browser fingerprinting, behavioral analysis, ML-based \u2014 for sophisticated bots that mimic browsers); plus AWS WAF Account Takeover Prevention (ATP) for credential stuffing protection on login endpoints",
+        "AWS Shield Advanced's built-in bot detection \u2014 Advanced's bot protection covers sophisticated bots without WAF Bot Control",
+        "Amazon GuardDuty's web bot detection \u2014 GuardDuty fires findings for bot activity which trigger automated WAF rule deployment via Lambda. The bot-detection feature flags suspicious request patterns and the integration Lambda creates per-IP block rules in the web ACL automatically",
+        "Configure WAF rate-based rules at very low thresholds (e.g., 100 req/min per IP) to block all bot-like behavior \u2014 rate limiting is the primary anti-bot mechanism because most bots make many more requests per IP than legitimate users. The aggressive rate limit catches scrapers and credential-stuffers without false positives on real users"
+      ],
+      "correct": 0,
+      "explanation": "AWS WAF Bot Control + ATP:\n\u2022 BOT CONTROL COMMON: detects basic bots (scrapers, monitoring tools, public/known-good bots like Googlebot). Tagged categorically (search engine, monitoring, content fetcher, scraper, etc.) \u2014 choose action per category.\n\u2022 BOT CONTROL TARGETED: advanced bot detection. Issues challenges (silent JavaScript) and CAPTCHAs to suspect traffic. Browser fingerprinting + behavioral analysis. ML-based scoring. Most effective against sophisticated bots.\n\u2022 ACCOUNT TAKEOVER PREVENTION (ATP): purpose-built for login endpoints. Detects credential stuffing, brute force, replay attacks. Integrates with AWS WAF managed rules.\n\u2022 ACCOUNT CREATION FRAUD PREVENTION (ACFP): detects fake account creation.\n\u2022 PRICING: per-request fees on top of base WAF cost (significant at high volume; budget accordingly).\n\nB: rate limiting alone misses sophisticated bots that distribute across many IPs. C: Shield Advanced doesn't include sophisticated bot management. D: GuardDuty doesn't have web bot detection.",
+      "pattern": "Bot management ladder: managed IP reputation lists (free, basic), rate-based rules (free, IP-level throttling), Bot Control Common (paid, categorical bot detection), Bot Control Targeted (paid, sophisticated bot mitigation with JS challenges), ATP/ACFP (paid, credential stuffing/account-creation defense), CAPTCHA/Challenge actions (interactive verification). Layer for defense in depth.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS WAF Bot Control",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-bot.html"
+        }
+      ]
+    },
+    {
+      "id": "edge008",
+      "scenario": "A team wants to monitor and analyze all WAF rule matches and traffic patterns. They want logs centralized for SIEM integration and ad-hoc analysis.",
+      "question": "Select the TWO AWS-recommended destinations for centralized WAF log analysis.",
+      "choices": [
+        "AWS X-Ray service map \u2014 X-Ray automatically visualizes WAF block patterns and produces the requested analytics out of the box",
+        "Firehose \u2192 DynamoDB with the WAF-log GSI \u2014 DynamoDB's GSI supports the queries needed for WAF log analytics with predictable latency",
+        "Kinesis Data Firehose \u2192 S3 for long-term retention and Athena ad-hoc analysis with SQL \u2014 partition logs by date for efficient queries",
+        "AWS WAF console's built-in dashboards \u2014 the console provides dashboards for blocked-rules-by-count, top IPs, and request pattern analysis without needing to export logs",
+        "Firehose \u2192 Amazon OpenSearch Service for real-time dashboards (Kibana-style) and alerting on anomalies \u2014 supports per-rule-id and per-IP visualizations"
+      ],
+      "explanation": "(C) Firehose \u2192 S3 + Athena gives long-retention SQL analysis at low cost. (E) Firehose \u2192 OpenSearch gives real-time dashboards with alerting. Both are AWS-recommended and complementary. Wrong: (A) DynamoDB isn't a log analytics target. (D) The WAF console has limited dashboards but isn't a substitute for full log pipeline. (B) X-Ray is for distributed tracing, not WAF log analytics.",
+      "pattern": "WAF log analysis = Firehose to S3+Athena (cold) and/or to OpenSearch (real-time).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS WAF logging",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/logging.html"
+        }
+      ],
+      "correctMulti": [
+        2,
+        4
+      ]
+    },
+    {
+      "id": "edge009",
+      "scenario": "A company wants to enforce egress filtering: only allow outbound HTTPS to a specific allow-list of domains (api.example.com, *.amazonaws.com); block anything else outbound from VPCs.",
+      "question": "Which AWS service ENFORCES egress domain filtering?",
+      "choices": [
+        "VPC Network ACLs \u2014 NACLs support FQDN-based rules for outbound filtering since the 2024 NACL Enhancements update; configure NACL rules with the FQDNAllowList parameter to specify allowed domains; AWS-managed FQDN-to-IP resolution updates the underlying IP rules every 5 minutes",
+        "AWS WAF \u2014 WAF inspects all VPC egress traffic at L7 with the new VPC-egress feature and enforces domain allow-lists for outbound HTTPS; the WAF managed rule set AWSManagedRulesEgressRuleSet covers common SaaS endpoints and supports custom domain allow-lists with TLS SNI matching",
+        "AWS Network Firewall \u2014 stateful firewall for VPCs; supports Suricata-style rules including TLS SNI inspection (filter outbound by domain in TLS hello), HTTP Host header inspection, IP/port filtering; deploy in inspection VPC with TGW route tables sending egress through NF",
+        "AWS WAF \u2014 WAF inspects all VPC egress traffic at L7 and enforces domain allow-lists for outbound HTTPS"
+      ],
+      "correct": 2,
+      "explanation": "AWS Network Firewall is the AWS-managed stateful firewall service:\n\u2022 Engine: Suricata-compatible rules (open-source IDS/IPS engine).\n\u2022 L7 inspection capabilities: TLS SNI filtering (peek into the unencrypted SNI portion of TLS handshake to see destination domain), HTTP Host header inspection, regex on request paths.\n\u2022 L4: stateful 5-tuple, connection tracking.\n\u2022 THREAT INTEL: AWS-managed rule groups for malware C2, threats.\n\u2022 DEPLOYMENT: typically inspection VPC pattern (TGW routes egress through inspection VPC; NF endpoints in inspection VPC).\n\u2022 DOMAIN FILTERING: stateful rule groups with domain lists; allow-list (only listed domains) or deny-list (block listed).\n\nB: WAF is for inbound HTTP/HTTPS to your applications, not VPC egress. C: NACLs are L3/L4 only, no FQDN. D: SGs are L3/L4 only, no FQDN.",
+      "pattern": "Egress filtering: Network Firewall (AWS-managed stateful, TLS SNI + HTTP Host); third-party NGFW via Gateway Load Balancer (more features, more cost); for very simple: NAT Gateway + restrictive NACL. Combine with VPC endpoints (PrivateLink) for AWS services to keep traffic internal and avoid egress entirely.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Network Firewall",
+          "url": "https://docs.aws.amazon.com/network-firewall/latest/developerguide/what-is-aws-network-firewall.html"
+        }
+      ]
+    },
+    {
+      "id": "edge010",
+      "scenario": "An organization wants to enforce DNS filtering: block resolution of known-malicious domains (malware C2, phishing) for all VPCs across accounts.",
+      "question": "Which AWS service ENFORCES DNS filtering?",
+      "choices": [
+        "VPC Flow Logs analyzed by Lambda \u2014 when a malicious DNS query is logged, Lambda updates the VPC's DHCP options to point at a different DNS server that doesn't resolve the malicious domain. The reactive update redirects future queries to a sanitized resolver that filters known-bad domains before responding",
+        "AWS Network Firewall DNS rule group \u2014 Network Firewall has built-in DNS filtering separate from the L7 rule sets. The DNS rule group inspects every DNS query traversing the firewall (including queries to the VPC resolver) and applies allow/block decisions based on configured domain lists at line rate",
+        "Amazon GuardDuty's DNS protection \u2014 GuardDuty detects suspicious DNS queries and automatically blocks resolution at the VPC resolver level. The DNS-protection finding type fires when an EC2 instance queries a known-malicious domain, and GuardDuty's auto-remediation extension can block the resolution at the resolver",
+        "Route 53 Resolver DNS Firewall \u2014 define rule groups with domain lists (allow/block/alert), associate with VPCs (or via Firewall Manager for org-wide); when EC2 instances query the VPC resolver, DNS Firewall evaluates and blocks/alerts on listed domains; AWS provides managed domain lists (malware domains, botnet C2)"
+      ],
+      "correct": 3,
+      "explanation": "Route 53 Resolver DNS Firewall:\n\u2022 Rule groups with domain lists.\n\u2022 ACTIONS: ALLOW, BLOCK (NXDOMAIN or NODATA response, or override response with custom IP), ALERT (log only).\n\u2022 MANAGED DOMAIN LISTS: AWS-published lists for malware, botnet command-and-control, suspicious newly-registered domains.\n\u2022 ASSOCIATION: per-VPC. Multiple rule groups per VPC with priority ordering.\n\u2022 ORG-WIDE: deploy via Firewall Manager DNS Firewall policy across many accounts/VPCs.\n\u2022 LOGGING: Resolver query logs include DNS Firewall actions for SIEM ingestion.\n\nB: Network Firewall doesn't have a separate DNS rule group; it does DNS via Suricata rules but DNS Firewall is the dedicated service. C: GuardDuty DETECTS suspicious DNS but doesn't block; pair with DNS Firewall for blocking. D: bypasses the actual VPC resolver in a hacky way.",
+      "pattern": "DNS security stack: Route 53 Resolver DNS Firewall (allow/block/alert by domain), Resolver query logging (visibility), GuardDuty DNS detection (suspicious-pattern findings \u2014 feed back to DNS Firewall for new blocks). Combine with Network Firewall for outbound TLS/HTTP layer 7. Firewall Manager for org-wide.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Route 53 Resolver DNS Firewall",
+          "url": "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-dns-firewall.html"
+        }
+      ]
+    },
+    {
+      "id": "edge011",
+      "scenario": "A team's CloudFront distribution serves customers globally. They want geo-restrictions: their service is licensed only in US, CA, EU. Users from other countries should be blocked.",
+      "question": "Which CloudFront feature ENFORCES geo-restriction?",
+      "choices": [
+        "CloudFront geographic restriction (Geo Restriction): allow-list (only listed countries) or block-list (everywhere except listed); enforced at CloudFront edge based on requesting client's IP geolocation; for finer-grained per-path geo logic, use AWS WAF geo-match rules instead",
+        "Configure CloudFront's behavior with a Lambda@Edge function that checks the CloudFront-Viewer-Country header and returns 403 for blocked countries. The Lambda runs at every edge location for every request, providing per-request geo logic that the cache cannot bypass via CloudFront's normal cache key",
+        "Route 53 geolocation routing \u2014 route requests from blocked countries to a 'blocked' page hosted in S3, while requests from allowed countries route to the actual CloudFront distribution. Route 53 evaluates the resolver's geographic location and selects the appropriate target on every DNS resolution",
+        "AWS WAF geo-match conditions \u2014 only WAF can enforce geo-restriction; CloudFront has no built-in geo feature. The WAF web ACL applies a geo-match rule that returns 403 for blocked countries before the request reaches the distribution's cache layer, providing the geo enforcement at the edge"
+      ],
+      "correct": 0,
+      "explanation": "Geo-restriction options:\n\u2022 CLOUDFRONT GEO RESTRICTION: built-in distribution-level setting. Allow-list or block-list of countries. Enforced at edge. Returns 403 to blocked countries. Simplest for distribution-wide rules.\n\u2022 AWS WAF geo-match: rule statement matching request country (CloudFront passes country via headers). More flexible: combine with other conditions (block country X UNLESS path matches /unrestricted/*). Paid (per-rule).\n\u2022 LAMBDA@EDGE / CLOUDFRONT FUNCTIONS: read CloudFront-Viewer-Country header, custom logic. Most flexible but most code.\n\u2022 ROUTE 53 GEOLOCATION ROUTING: DNS-level, redirects based on resolver location (less precise; resolvers may be far from end-user).\n\nB is wrong (CloudFront has built-in geo restriction). C is unnecessarily complex. D works but Lambda@Edge has cost/cold-start concerns; CloudFront Functions are cheaper for this use case but the built-in geo-restriction is simplest.",
+      "pattern": "Geo-restriction layers: CloudFront geo-restriction (simple, distribution-wide), WAF geo-match (per-path or with other conditions), CloudFront Functions for custom geo logic, Route 53 latency/geolocation for routing (not blocking). Consider VPN/proxy bypass \u2014 geo-restriction is best-effort against motivated users.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudFront geographic restriction",
+          "url": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/georestrictions.html"
+        }
+      ]
+    },
+    {
+      "id": "edge012",
+      "scenario": "A company's S3 bucket serves static website content via CloudFront. They want to ensure clients always reach S3 only through CloudFront (not direct S3 URLs) so caching, WAF, and access controls aren't bypassed.",
+      "question": "Which configuration ENFORCES the CloudFront-only access?",
+      "choices": [
+        "CloudFront Origin Access Identity (OAI) \u2014 legacy mechanism, AWS recommends migrating to OAC for new distributions",
+        "Set S3 bucket ACL to private and rely on CloudFront's default behavior to access via CloudFront's service IPs \u2014 no bucket policy needed",
+        "CloudFront Origin Access Control (OAC) \u2014 modern replacement for OAI; CloudFront signs requests to S3 using its service identity; S3 bucket policy allows access ONLY from CloudFront's service principal (with the specific distribution ID); S3 Block Public Access enabled on the bucket; direct S3 URLs return 403",
+        "Both A and B work; AWS recommends OAC for new distributions (supports SSE-KMS, all regions, signed v4); OAI is the legacy option still supported but lacks newer features"
+      ],
+      "correct": 3,
+      "explanation": "CloudFront \u2192 private S3 origin:\n\u2022 OAI (legacy, 2010s): special CloudFront identity granted access to bucket via bucket policy. Limitations: doesn't work with SSE-KMS in all regions, older signing version.\n\u2022 OAC (modern, 2022+, recommended): CloudFront uses its service identity (with the distribution ID); supports SSE-KMS, all AWS regions, SigV4 signing, more features. Bucket policy:\n```\n{\n  \"Effect\": \"Allow\",\n  \"Principal\": {\"Service\": \"cloudfront.amazonaws.com\"},\n  \"Action\": \"s3:GetObject\",\n  \"Resource\": \"arn:aws:s3:::bucket/*\",\n  \"Condition\": {\n    \"StringEquals\": {\"AWS:SourceArn\": \"arn:aws:cloudfront::123:distribution/EDFDVBD123\"}\n  }\n}\n```\n\u2022 Both work; OAC is preferred for new distributions.\n\u2022 Direct S3 URLs (https://bucket.s3.amazonaws.com/...) return 403 because the bucket policy denies all but CloudFront.\n\nD is wrong (CloudFront doesn't access S3 from a fixed IP range; needs explicit policy authorization).",
+      "pattern": "CloudFront origin protection: OAC for S3 (modern, recommended), custom origin secret header for ALB/EC2 origins (CloudFront adds secret header; ALB rejects without it), AWS PrivateLink for ALB-as-CloudFront-origin without public exposure (now supported via VPC origins). Layer Block Public Access on S3 buckets. Use signed URLs for premium/private content.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Restricting access to S3 with OAC",
+          "url": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html"
+        }
+      ]
+    },
+    {
+      "id": "edge013",
+      "scenario": "A team wants to deploy WAF rules consistently across CloudFront distributions, ALBs, API Gateways, and AppSync APIs in their organization with a SINGLE source of truth for the rule set.",
+      "question": "Which deployment model FITS?",
+      "choices": [
+        "AWS WAF doesn't support CloudFront and ALB simultaneously; use separate CloudFront WAF web ACLs (in us-east-1 only) and Regional WAF web ACLs in each region for ALB/API Gateway. The split between CloudFront WAF and Regional WAF is enforced at the API level so a single ACL cannot cover both layers",
+        "Define a single AWS-managed CloudFormation template (or Terraform module) containing the WAF web ACL with all rules; deploy via Firewall Manager policy targeting all relevant resource types (CloudFront, ALB, API Gateway, AppSync, Cognito); Firewall Manager auto-applies the policy to existing and new resources matching tag-based scope",
+        "WAF web ACLs are AWS Resource Access Manager-shareable; share one web ACL from a central account and attach it to resources in any account in the organization. RAM creates the cross-account share invitation and consumer accounts then attach the shared ACL to their CloudFront/ALB/API Gateway resources directly",
+        "Manually create the same WAF web ACL in each account; copy-paste the rules JSON between regions and accounts; track changes in a shared Confluence page where the security team documents which rules apply where. Each account owner deploys the rules independently in their accounts based on the shared documentation"
+      ],
+      "correct": 1,
+      "explanation": "WAF deployment at scale:\n\u2022 AWS WAF has TWO scopes: CLOUDFRONT (global, configured in us-east-1) and REGIONAL (per region for ALB, API Gateway, AppSync, Cognito, Verified Access).\n\u2022 A web ACL is scoped to ONE: either CloudFront or one specific region. Cannot share one web ACL across both.\n\u2022 HOWEVER, FIREWALL MANAGER policies can deploy EQUIVALENT rule sets across both scopes from a single policy definition. Firewall Manager creates the appropriate web ACLs in each region/scope.\n\u2022 Single source of truth: Firewall Manager policy \u2192 deploys regional and CloudFront web ACLs as needed.\n\nB is manual and error-prone. C: WAF web ACLs aren't RAM-shareable in the way described. D is partially right (separate scopes exist) but Firewall Manager handles the multi-scope deployment.",
+      "pattern": "WAF at-scale architecture: Firewall Manager admin account with policies covering CloudFront and Regional WAF; rule definitions in IaC (CloudFormation/Terraform); Firewall Manager auto-applies; centralized logging via Firehose to security account. Test rule changes in COUNT mode in a non-prod policy first, then promote.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Firewall Manager WAF policies",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/getting-started-fms.html"
+        }
+      ]
+    },
+    {
+      "id": "edge014",
+      "scenario": "A company's product team wants their CloudFront distribution to perform request manipulation at the edge: redirect HTTP\u2192HTTPS, set security response headers (CSP, HSTS, X-Frame-Options), and personalize content based on viewer location.",
+      "question": "Which CloudFront feature handles edge logic with the LOWEST cost and latency?",
+      "choices": [
+        "Always use Lambda@Edge for any edge logic \u2014 Lambda@Edge has the same performance as CloudFront Functions but with full Node.js runtime support, making it the universal edge logic choice. The performance equivalence makes Lambda@Edge the simpler default rather than mixing function types",
+        "CloudFront Functions for lightweight transformations (header manipulation, redirects, URL rewrites, simple logic) \u2014 sub-millisecond execution at edge, very low cost (per invocation), JavaScript-like syntax; for complex logic requiring AWS API calls/longer execution (up to 30s), use Lambda@Edge instead. Use response headers policies for static security headers (CSP, HSTS) without functions at all",
+        "Run all edge logic on the origin (ALB \u2192 ECS) and let CloudFront simply cache responses; edge logic at the CloudFront layer is unnecessary because the origin can perform all transformations during request handling. Origin-level logic gives full programming flexibility without the constraints of edge runtimes",
+        "CloudFront's native edge configuration handles HTTPS redirect, security headers, and personalization without any custom code or function service. The distribution's behavior settings include built-in toggles for these common transformations, eliminating the need for CloudFront Functions or Lambda@Edge"
+      ],
+      "correct": 1,
+      "explanation": "CloudFront edge compute options:\n\u2022 CLOUDFRONT FUNCTIONS: lightweight, JavaScript-like (subset), sub-millisecond cold start, ~10MB memory, max 1ms execution. Per-invocation cost very low. Triggers: viewer request, viewer response. Use for: header manipulation, URL rewrites, simple A/B testing, simple auth.\n\u2022 LAMBDA@EDGE: full Lambda runtime (Node.js, Python), can call AWS APIs, longer execution (5s viewer, 30s origin), more memory. Higher latency (millisecond+ cold starts). Use for: full-featured custom logic, AWS API integration.\n\u2022 RESPONSE HEADERS POLICIES (no code): static response header manipulation (CSP, HSTS, X-Frame-Options, X-Content-Type-Options, Strict-Transport-Security, custom headers). Always preferred over functions for static headers \u2014 no per-request cost.\n\u2022 VIEWER PROTOCOL POLICY: 'Redirect HTTP to HTTPS' built-in, no functions needed.\n\nB: Lambda@Edge is more expensive and slower than CloudFront Functions for simple cases. C is wrong for personalization. D loses edge benefits.",
+      "pattern": "CloudFront edge stack: Response Headers Policies for static headers (free, native), CloudFront Functions for fast simple JS (lowest cost, sub-ms), Lambda@Edge for full-featured logic (slower, costlier, more capable). Layer with Origin Access Control for S3 origins, signed URLs for paywalled content, WAF for security rules.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudFront Functions vs Lambda@Edge",
+          "url": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/edge-functions-choosing.html"
+        }
+      ]
+    },
+    {
+      "id": "edge015",
+      "scenario": "A team uses AWS WAF with the AWSManagedRulesCommonRuleSet (CRS). They've enabled BLOCK action. Some legitimate requests with unusual user-agent strings are getting blocked.",
+      "question": "Select the TWO best practices for safely deploying WAF managed rules to production.",
+      "choices": [
+        "Set the WAF web ACL's default action to ALLOW so any request that isn't explicitly matched by a rule gets through, eliminating false positives",
+        "Use rule scope-down statements (a nested condition that limits when the managed rule applies) to exclude specific paths/users from a managed rule group when they cause false positives, rather than disabling the entire rule",
+        "Disable the entire CommonRuleSet \u2014 managed rules are too aggressive for production and should be replaced with custom rules tailored to the application",
+        "Increase rate-based rule thresholds to compensate for managed rule false positives \u2014 higher thresholds reduce blocking",
+        "Deploy new managed rule groups (or rule version updates) initially in COUNT action mode; monitor logs for false positives over a representative time window; tune by overriding specific rule actions or adding scope-down statements; only switch to BLOCK after validation"
+      ],
+      "correctMulti": [
+        1,
+        4
+      ],
+      "explanation": "WAF managed rule deployment best practices:\n\u2022 COUNT MODE FIRST: every new rule group or rule version should start in COUNT action. Logs the matches without blocking. Run for at least one full traffic cycle (week / month) to capture all legitimate traffic patterns.\n\u2022 MONITOR LOGS: query WAF logs in S3/Athena/OpenSearch for which rules are matching legitimate requests; investigate each.\n\u2022 TUNE: per-rule action override (RuleActionOverrides), scope-down statements (only apply rule when X), or exception statements before the managed rule.\n\u2022 PROMOTE TO BLOCK: only after validation in COUNT mode.\n\nC: disabling defeats the purpose; managed rules block known-bad patterns. D: rate-based is unrelated; doesn't fix per-request false positives. E: default ALLOW is fine (and is the typical setting); the issue isn't the default but the specific rule blocking valid traffic.",
+      "pattern": "WAF safe deployment: COUNT mode \u2192 log analysis (Athena over Firehose-S3) \u2192 tune (action overrides, scope-down) \u2192 BLOCK in stages (canary by % of traffic via separate web ACLs is overkill but possible) \u2192 ongoing monitoring. Document exception rationales. Set up CloudWatch alarms on WAF block rate spikes (signals new attack OR new false positive).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Testing WAF rules",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/web-acl-testing.html"
+        }
+      ]
+    },
+    {
+      "id": "edge016",
+      "scenario": "A company with global users wants their API to load fastest from anywhere. The API is dynamic (not cacheable). They considered CloudFront but heard CloudFront is for static content.",
+      "question": "What is CORRECT about using CloudFront for dynamic API acceleration?",
+      "choices": [
+        "CloudFront only accelerates content with cache TTL > 0; for fully-dynamic APIs, CloudFront adds latency without benefit",
+        "CloudFront accelerates dynamic content via persistent connections from edge to origin (TCP optimization, connection reuse, latest TLS), TCP optimizations (window scaling, congestion control tuned for AWS backbone), Origin Shield for tiered caching (even rare cacheable content benefits), and offloading edge SSL/TLS to AWS edge locations (lower client RTT). Use case: APIs benefit from CloudFront even when not heavily cacheable",
+        "Use AWS Global Accelerator for dynamic API acceleration; CloudFront is exclusively for static-asset CDN",
+        "Both A and C are valid: CloudFront accelerates dynamic content via TCP/TLS optimization; Global Accelerator provides anycast IPs and is also useful for non-HTTP services or where CloudFront isn't applicable; choose based on protocol (HTTP/S \u2192 CloudFront, TCP/UDP \u2192 Global Accelerator, both \u2192 use CloudFront for HTTP layer)"
+      ],
+      "correct": 3,
+      "explanation": "CloudFront for dynamic content:\n\u2022 EDGE-TO-ORIGIN OPTIMIZATION: persistent connections, TCP tuning, latest TLS \u2014 viewer connects to nearby edge (low RTT), edge holds optimized backbone connection to origin.\n\u2022 TLS TERMINATION: at edge, reducing client-perceived TLS handshake latency.\n\u2022 ORIGIN SHIELD: optional tier between edge locations and origin; serves as a regional cache layer that reduces origin load even for partially-cached content.\n\u2022 DYNAMIC ROUTING: CloudFront routes via AWS backbone rather than public internet for the bulk of the path.\n\u2022 CACHEABLE OR NOT: even with cache TTL=0, the persistent-connection benefit applies.\n\nGlobal Accelerator vs CloudFront:\n\u2022 Both improve global performance.\n\u2022 CloudFront: HTTP/HTTPS layer, includes WAF integration, edge caching, edge functions.\n\u2022 Global Accelerator: anycast IPs, TCP/UDP, fastest network path, useful for non-HTTP, gaming, IoT, fixed-IP use cases.\n\u2022 CAN COMBINE: CloudFront for HTTP-layer + Global Accelerator for any TCP/UDP need.\n\nA is partially right; D is the more complete answer.",
+      "pattern": "Global acceleration: CloudFront for HTTP/HTTPS (with WAF, caching, edge compute, regional routing); Global Accelerator for TCP/UDP, fixed-IP requirements, gaming, IoT, multi-region failover. Both leverage AWS backbone. CloudFront includes Shield Standard for free DDoS protection. Combine for layered global performance.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudFront for dynamic content",
+          "url": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/IntroductionUseCases.html"
+        }
+      ]
+    },
+    {
+      "id": "edge017",
+      "scenario": "A team's Network Firewall is deployed in the inspection VPC and routes east-west TGW traffic through. They notice connections sometimes break mid-flow when traffic is distributed across multiple AZs.",
+      "question": "What is the LIKELY cause and FIX?",
+      "choices": [
+        "TGW's east-west routing requires VPC peering between spoke VPCs in addition to TGW attachments \u2014 without peering, Network Firewall state is lost when traffic transitions between TGW route tables; configure full mesh peering between spokes alongside TGW",
+        "Network Firewall has a maximum connection lifetime of 60 seconds for east-west flows; extend the timeout in the firewall configuration",
+        "TGW attachment for the inspection VPC is not in 'appliance mode' \u2014 appliance mode ensures a flow's bidirectional traffic uses the SAME inspection ENI (stateful firewall consistency); without appliance mode, return traffic may hit a different AZ's firewall ENI which has no state for that flow \u2192 drop. Fix: enable appliance mode on the inspection VPC's TGW attachment",
+        "Network Firewall doesn't support stateful east-west traffic between VPCs through a Transit Gateway \u2014 replace the stateful rule set with a stateless 5-tuple rule set, which handles east-west flows correctly; stateful inspection is supported only for north-south internet egress"
+      ],
+      "correct": 2,
+      "explanation": "TGW Appliance Mode:\n\u2022 When a TGW attachment is associated with a VPC running a stateful appliance (firewall, IDS, NAT) AND the appliance is in multiple AZs, you need APPLIANCE MODE.\n\u2022 Without appliance mode: TGW may load-balance flows across AZs based on 5-tuple hash. Bidirectional flow may go through different AZ's appliance instance \u2192 state is per-instance \u2192 return traffic dropped.\n\u2022 With appliance mode: TGW ensures both directions of a flow traverse the SAME AZ's appliance ENI \u2192 stateful consistency.\n\u2022 Enabled on the appliance VPC's TGW attachment (not on spoke attachments).\n\u2022 Standard for: Network Firewall, Gateway Load Balancer with stateful appliances, third-party NGFWs.\n\nB, C, D have factual errors.",
+      "pattern": "TGW + stateful appliance: enable appliance mode on the inspection VPC's TGW attachment. Combine with TGW route tables sending east-west through inspection VPC; inspection VPC has GWLB or Network Firewall endpoints; return traffic naturally returns through same path. Test failover: appliance mode handles AZ failure correctly.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "TGW appliance mode",
+          "url": "https://docs.aws.amazon.com/vpc/latest/tgw/tgw-vpc-attachments.html"
+        }
+      ]
+    },
+    {
+      "id": "edge018",
+      "scenario": "A team enables AWS Shield Advanced for their CloudFront distribution. They want to know what additional capabilities they get vs Shield Standard alone.",
+      "question": "Select the TWO Shield Advanced capabilities NOT available in Standard.",
+      "choices": [
+        "Standard L3/L4 DDoS protection for CloudFront, Route 53, and Global Accelerator \u2014 these protections require Shield Advanced subscription",
+        "Cost protection \u2014 refund of scaling-related costs (CloudFront/EC2/Auto Scaling, Route 53, Elastic Load Balancing) incurred during a confirmed DDoS attack",
+        "Access to the AWS Shield Response Team (SRT) for active incident assistance and proactive engagement",
+        "Layer 4 (TCP/UDP) flood protection for EC2 instances \u2014 Standard provides no L3/L4 protection; only Advanced does",
+        "AWS WAF for ALB and API Gateway \u2014 Standard includes WAF coverage; Advanced adds nothing on the WAF front"
+      ],
+      "correctMulti": [
+        1,
+        2
+      ],
+      "explanation": "Shield Standard vs Advanced \u2014 what Advanced ADDS:\n\u2022 COST PROTECTION: refund of scaling costs during attack (CloudFront DTO inflation, EC2/ASG scale-out costs, Route 53 query inflation, ELB scaling).\n\u2022 24/7 SRT ACCESS: Shield Response Team \u2014 attack mitigation experts available via support tickets and proactive engagement (notify SRT in advance for major events).\n\u2022 ENHANCED L3/L4/L7 DETECTION: more sophisticated detection algorithms; near-real-time visibility.\n\u2022 ADVANCED REPORTING: detailed attack metrics, Global Threat Environment dashboard.\n\u2022 EXPANDED PROTECTION: Elastic IP, ALB, NLB (Standard covers CloudFront/R53/GA only).\n\u2022 AWS WAF: included for protected resources (no separate WAF charge).\n\u2022 Real-time visibility into Shield Engagement.\n\nC is wrong: Standard DOES provide L3/L4 for CloudFront/R53/GA. D is wrong: Standard covers WAF for free on protected resources too. E is wrong: Standard does provide some L3/L4.",
+      "pattern": "Shield Advanced fit: high-attack-risk public services (banks, gaming, e-commerce, popular consumer apps); cost-protection ROI when scale-out cost during attacks would exceed Advanced subscription; regulatory requirements; need for SRT engagement. Subscribe at organization level via Firewall Manager; covers all org accounts.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Shield Advanced features",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/ddos-overview.html"
+        }
+      ]
+    },
+    {
+      "id": "edge019",
+      "scenario": "An e-commerce site's WAF is logging large volumes of traffic. The team wants to identify: which rules block most legitimate customers, top attacker IPs, geo distribution of blocks, and request patterns leading to blocks.",
+      "question": "Which analysis approach FITS WAF log analytics?",
+      "choices": [
+        "Query WAF logs directly in the AWS WAF console \u2014 the console provides built-in dashboards for blocked-rules-by-count, top IPs, geo distribution, and request pattern analysis. The console's analytics tab aggregates the WAF logs in-memory and renders interactive charts without requiring downstream pipelines",
+        "Stream WAF logs via Kinesis Data Firehose to S3 (Parquet format via Firehose conversion); query via Athena with SQL (e.g., SELECT terminating_rule_id, COUNT(*) GROUP BY); visualize in QuickSight or Grafana; alternative: Firehose \u2192 OpenSearch for real-time dashboards with Kibana-style visualizations and alerting on anomalies",
+        "Use AWS X-Ray service map \u2014 X-Ray automatically visualizes WAF block patterns and produces the requested analytics out of the box. The service map's WAF integration captures terminating-rule decisions per request and aggregates them into the service-map view with rule-level breakdowns",
+        "Use Amazon CloudWatch Logs Insights \u2014 Insights provides the only AWS-native log query interface that can handle WAF log volume and complexity. Insights' query language supports the aggregations needed for top-blocked-rule analysis and integrates directly with the WAF logs published to CloudWatch Logs"
+      ],
+      "correct": 1,
+      "explanation": "WAF log analytics architecture:\n\u2022 FIREHOSE \u2192 S3 (Parquet for query efficiency): cost-effective storage; Athena queries cents-per-TB.\n\u2022 ATHENA: SQL queries; partition by date for fast filtering. Common queries: top blocked rules, top IPs, geo summary, time-series of blocks.\n\u2022 QUICKSIGHT or external BI: dashboards on Athena.\n\u2022 OPENSEARCH (alternative): real-time near-live dashboards via Kibana; alerting; correlation with other security data.\n\u2022 SIEM INTEGRATION: Firehose direct delivery to Splunk, Datadog, etc.\n\nB: X-Ray is application tracing, not WAF analytics. C: WAF console has limited built-in dashboards (sample requests, basic counters), not full analytics. D: CloudWatch Logs Insights works but is more limited and costlier than Athena over S3 at scale.",
+      "pattern": "Edge-security observability: WAF logs \u2192 Firehose \u2192 S3 (Parquet) for archival/analytics; OpenSearch for real-time dashboards; Security Hub aggregates findings (Bot Control, ATP, custom rules can emit findings). Combine with Detective for investigation, Security Lake for SIEM integration in OCSF.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Querying WAF logs with Athena",
+          "url": "https://docs.aws.amazon.com/athena/latest/ug/waf-logs.html"
+        }
+      ]
+    },
+    {
+      "id": "edge020",
+      "scenario": "A team wants to rate-limit a specific endpoint (e.g., /login) more aggressively than the rest of the site (e.g., 5 attempts/min vs general 1000 req/5min). They want per-IP scoping.",
+      "question": "Which WAF rule configuration ENFORCES per-endpoint rate limits?",
+      "choices": [
+        "Configure separate WAF web ACLs (one per endpoint) and apply them to the same CloudFront distribution \u2014 multiple web ACLs allow per-endpoint rate limits because each ACL has its own rate-based rule scope. CloudFront supports attaching multiple ACLs to the same distribution with path-based scoping, providing the per-endpoint enforcement",
+        "Two rate-based rules in the WAF web ACL with different scope-down statements: rule 1 \u2014 scope-down on URI=/login*, limit 5 per 1-minute window per IP, action BLOCK or CHALLENGE; rule 2 \u2014 scope-down on everything else (or no scope-down for catch-all), limit 1000 per 5-minute window per IP, action BLOCK; ordered correctly so the more specific rule evaluates first",
+        "AWS WAF doesn't support per-endpoint rate limiting; configure rate limiting at the application layer (e.g., in Lambda or in the backend service). The application layer has visibility into the endpoint and the user, providing more granular rate-limit decisions than WAF's IP-only model can express",
+        "Use a single rate-based rule with a lookup-based threshold (e.g., a regex pattern of URI paths with different limits encoded) \u2014 WAF supports dynamic per-pattern thresholds via the path-template feature. The single rule evaluates the request URI against the encoded pattern map and applies the matched threshold"
+      ],
+      "correct": 1,
+      "explanation": "WAF rate-based rules with scope-down:\n\u2022 A rate-based rule counts matching requests per origin IP (or per aggregation key \u2014 IP, Forwarded-For, custom header, geo, ASN, JA3 fingerprint).\n\u2022 SCOPE-DOWN STATEMENT: nested condition that filters which requests count toward the rate (e.g., only count requests matching URI=/login*).\n\u2022 Multiple rate-based rules in one web ACL: each with its own scope-down. Ordered by priority \u2014 more specific (smaller scope) first.\n\u2022 Rule 1: scope-down /login*, threshold 5/min/IP, action BLOCK or CHALLENGE.\n\u2022 Rule 2: catch-all, threshold 1000/5min/IP, action BLOCK.\n\u2022 Note: aggregation key flexibility added in 2023+ allows IP+JA3, IP+header, etc.\n\nB: WAF supports per-endpoint via scope-down. C, D have factual errors.",
+      "pattern": "Rate limiting strategy: layered rate-based rules with scope-down. Common: very low limits on auth endpoints (login, register, password reset), moderate on API endpoints, high catch-all. Combine with Bot Control for sophisticated bots. CHALLENGE action for ambiguous traffic. Track in CloudWatch metrics.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "WAF rate-based rules",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/waf-rule-statement-type-rate-based.html"
+        }
+      ]
+    }
+  ]
+}

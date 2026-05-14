@@ -1,0 +1,458 @@
+{
+  "meta": {
+    "cluster": "Service-to-Service Connectivity",
+    "id": "service-connectivity",
+    "difficulty": "expert",
+    "description": "VPC Lattice, PrivateLink, App Mesh (deprecated), App Runner, internal ALB. Service mesh and cross-VPC service exposure patterns."
+  },
+  "questions": [
+    {
+      "id": "ssc001",
+      "scenario": "A team needs to expose a single API running behind an NLB in account A to specific consumer accounts B and C, without giving the consumers broad VPC reachability. Each consumer should connect to the API as if it were a service in their own VPC, with private DNS resolution.",
+      "question": "Which AWS service IMPLEMENTS this 'expose-one-service' pattern?",
+      "choices": [
+        "AWS PrivateLink \u2014 producer creates a VPC Endpoint Service backed by the NLB; consumer accounts create Interface VPC Endpoints (PrivateLink) targeting the service; only the API is exposed (no broader VPC reachability); supports private DNS so consumers see the service via a normal hostname",
+        "VPC peering between account A's VPC and consumer accounts' VPCs \u2014 peering provides the private cross-account connectivity for service-level exposure with security groups limiting which services can be reached",
+        "AWS Transit Gateway shared via RAM with consumer accounts \u2014 TGW handles the cross-account private connectivity for the single service while keeping the rest of account A's VPC unreachable",
+        "AWS Direct Connect Gateway with private VIFs from each consumer to account A \u2014 DCG enables service-level private connectivity across accounts"
+      ],
+      "correct": 0,
+      "explanation": "AWS PrivateLink is the canonical service-exposure pattern:\n\u2022 PRODUCER: API behind NLB \u2192 create a VPC Endpoint Service pointing at the NLB.\n\u2022 CONSUMER: create Interface VPC Endpoint targeting the Endpoint Service. The endpoint appears as ENIs in the consumer's VPC; private DNS auto-mapped (configurable).\n\u2022 ISOLATION: only the specific service is exposed, no broader VPC reachability. Producer's VPC isn't peered or connected.\n\u2022 AUTHN: producer can require allow-listed consumer accounts; consumer can use IAM/SigV4 if the API supports it.\n\nB: peering exposes the entire VPC's reachability surface, not service-specific. C: TGW similarly creates broader connectivity than needed. D: DCG is for hybrid (on-prem) connectivity, not cross-account service exposure.",
+      "pattern": "Service exposure decision: PrivateLink (specific service, isolated, allow-listed consumers, scales to many consumers) vs VPC peering (broad VPC reachability, fewer participants) vs TGW (many VPCs in shared topology).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS PrivateLink concepts",
+          "url": "https://docs.aws.amazon.com/vpc/latest/privatelink/concepts.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc002",
+      "scenario": "A microservices team running on EKS, ECS, and Lambda across multiple VPCs and accounts wants service-to-service communication with: identity-based authorization, encryption in transit, observability per call, centralized policy management. They want a managed service that doesn't require running sidecars.",
+      "question": "Select the TWO Amazon VPC Lattice characteristics that distinguish it from sidecar-based service meshes.",
+      "choices": [
+        "No sidecars \u2014 Lattice operates as a managed service network at the AWS infrastructure level; applications get mesh capabilities without deploying sidecar proxies (no Envoy etc.)",
+        "Lattice is a Kubernetes-only product \u2014 only EKS workloads can use Lattice as their service mesh; ECS/Fargate/EC2/Lambda integration requires sidecars",
+        "IAM-based authorization \u2014 Lattice authorizes service-to-service calls using IAM auth policies (Sigv4 signed requests) rather than mesh-internal certs/tokens",
+        "Lattice exclusively supports HTTP/2 with sidecars \u2014 applications must implement Envoy compatibility for Lattice integration to work correctly",
+        "Lattice replaces ALB and NLB entirely \u2014 once a service is in Lattice, ALB/NLB are removed; Lattice provides all load-balancing capabilities"
+      ],
+      "explanation": "(A) Sidecar-free is Lattice's defining differentiator vs Istio/AppMesh. (C) IAM-based auth uses AWS-native identity rather than mesh-internal credentials. Wrong: (D) Lattice doesn't use sidecars at all \u2014 opposite of this claim. (B) Lattice supports targets across EC2, IP, ALB, Lambda, ECS, not just EKS. (E) Lattice complements ALB/NLB; doesn't replace them.",
+      "pattern": "VPC Lattice differentiators: no sidecars + IAM-based auth.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon VPC Lattice",
+          "url": "https://docs.aws.amazon.com/vpc-lattice/latest/ug/what-is-vpc-lattice.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        2
+      ]
+    },
+    {
+      "id": "ssc003",
+      "scenario": "A team is choosing between an internal Application Load Balancer in a shared services VPC vs PrivateLink to expose a microservice consumed by 30 internal teams across 30 different VPCs.",
+      "question": "Select the TWO statements that correctly distinguish these options.",
+      "choices": [
+        "Internal ALB requires VPC peering or TGW connectivity from each consumer VPC to the shared services VPC; the consumer must reach the ALB's private IP via routed network connectivity",
+        "Internal ALBs are accessible from any AWS account by default through cross-account ENI sharing; no networking setup is required between consumer and producer VPCs",
+        "Internal ALB and PrivateLink are functionally identical; PrivateLink is just AWS's managed wrapper around internal ALB targets",
+        "PrivateLink establishes one-to-one consumer-to-producer relationships via Interface Endpoints in each consumer VPC; consumers reach the service without VPC peering or TGW; the producer can allow-list specific consumer accounts",
+        "PrivateLink requires the consumer to install an agent or sidecar in their VPC to route traffic through the AWS PrivateLink overlay network"
+      ],
+      "correctMulti": [
+        0,
+        3
+      ],
+      "explanation": "Internal ALB vs PrivateLink for cross-VPC service exposure:\n\u2022 INTERNAL ALB: ALB lives in producer VPC, has private IPs. Consumers need ROUTED connectivity (VPC peering, TGW) to reach those IPs.\n\u2022 PRIVATELINK: producer publishes Endpoint Service. Each consumer creates an Interface Endpoint in their own VPC. NO routed connectivity required between VPCs. Producer allow-lists specific consumer accounts.\n\nKey trade-off: PrivateLink scales to many consumers across accounts WITHOUT a shared TGW; internal ALB simpler when you already have TGW connectivity.\n\nC is wrong: internal ALBs are NOT cross-account by default. D is wrong: no agent needed. E is wrong: distinct constructs.",
+      "pattern": "Cross-VPC service exposure: many consumers across accounts, no existing TGW \u2192 PrivateLink. Many consumers with TGW + peered VPCs \u2192 internal ALB simpler. Cross-VPC service mesh with auth \u2192 VPC Lattice. Public-facing \u2192 public ALB with WAF.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Choosing between PrivateLink and TGW",
+          "url": "https://docs.aws.amazon.com/whitepapers/latest/building-scalable-secure-multi-vpc-network-infrastructure/private-link-and-vpc-peering.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc004",
+      "scenario": "A company's security policy requires that calls to AWS service APIs (S3, DynamoDB, Lambda, etc.) from EC2 in private subnets MUST NOT traverse the internet, even via a NAT Gateway. They want all AWS service traffic to stay on the AWS network.",
+      "question": "Which AWS construct ENABLES this for the listed services?",
+      "choices": [
+        "AWS Direct Connect with public VIF \u2014 DX private connectivity for AWS service APIs from a VPC over a dedicated link. The public VIF exposes AWS service endpoints over the DX connection, providing private connectivity to AWS public services from on-prem and from VPC via DX-attached VGW",
+        "VPC Endpoints: Gateway Endpoints for S3 and DynamoDB (route-table-based, free, no ENI), Interface Endpoints (PrivateLink-based, ENI in subnet, hourly + per-GB cost) for most other services including Lambda, KMS, Secrets Manager, ECR; configure in private subnets so traffic flows over AWS network without internet egress",
+        "AWS Transit Gateway with the AWS-Service-Endpoint attachment type \u2014 TGW special attachment routes AWS API traffic over the private AWS backbone. The attachment provides a managed path from the TGW to the AWS service control plane, eliminating internet egress for service API calls",
+        "AWS Global Accelerator with the AWS-services anycast feature \u2014 anycast IPs provide private routing to AWS service endpoints from a VPC. The accelerator's anycast network transports requests to the nearest AWS service endpoint over the AWS backbone without traversing the public internet"
+      ],
+      "correct": 1,
+      "explanation": "VPC Endpoints come in two flavors:\n\u2022 GATEWAY ENDPOINTS: only S3 and DynamoDB. Free. Route-table-based. No ENI.\n\u2022 INTERFACE ENDPOINTS (PrivateLink): for ~150+ AWS services. ENIs in chosen subnets. Hourly + per-GB. Reached via private DNS.\n\nWith both, EC2 in private subnets reach AWS APIs WITHOUT NAT Gateway and WITHOUT internet routing. SCP can deny actions when aws:SourceVpc/SourceVpce conditions don't match for additional enforcement.\n\nB: DX Public VIF is for hybrid (on-prem to AWS), not within-VPC. C, D are fabricated.",
+      "pattern": "Private AWS service access: VPC Endpoints (Gateway for S3/DDB, Interface for the rest). SCP condition aws:SourceVpce restricts API calls to specific endpoints. Endpoint policies further restrict allowed actions. For full air-gap: deny IGW/NAT in SCPs.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "VPC endpoints",
+          "url": "https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc005",
+      "scenario": "A team wants to deploy a containerized web application as a managed service: just give it a container image, an HTTPS endpoint, automatic scaling, no Kubernetes, no ECS clusters to manage.",
+      "question": "Which AWS service FITS the 'minimal-management container hosting' niche?",
+      "choices": [
+        "Amazon EKS with Fargate \u2014 managed Kubernetes with serverless data plane is the AWS-recommended path for containerized web apps that want minimal management",
+        "AWS Lambda with a container image as the deployment package \u2014 Lambda's container support is the most managed option for HTTP services",
+        "AWS App Runner \u2014 managed container service that takes a container image (or source code) and runs it with HTTPS endpoint, auto-scaling, integrated with VPC for private downstream access; suited for HTTP-based services without needing ECS/EKS cluster management",
+        "Amazon Lightsail Containers \u2014 Lightsail's container service is the AWS-recommended path for managed container hosting"
+      ],
+      "correct": 2,
+      "explanation": "AWS App Runner positioning:\n\u2022 INPUT: container image (ECR) OR source code from a repo (auto-build).\n\u2022 OUTPUT: managed HTTPS endpoint, auto-scaling based on concurrency.\n\u2022 Optional VPC connector for private downstream access.\n\u2022 No cluster management; pay for vCPU + memory while serving requests.\n\nB: EKS with Fargate works but you still manage Kubernetes objects. C: Lambda containers are good for event-driven/short workloads. D: Lightsail Containers exists but is for SMB workloads, not the canonical recommendation.",
+      "pattern": "Container hosting spectrum: Lambda (event-driven, short-lived, scale-to-zero) \u2192 App Runner (HTTP services, minimal management) \u2192 ECS Fargate (more control, broader patterns) \u2192 EKS Fargate (Kubernetes ecosystem) \u2192 ECS/EKS on EC2 (full control, you manage nodes).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS App Runner",
+          "url": "https://docs.aws.amazon.com/apprunner/latest/dg/what-is-apprunner.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc006",
+      "scenario": "A SaaS provider exposes their API to customers via PrivateLink. Customers in different AWS accounts create Interface Endpoints to consume the service. The provider needs to ensure (a) only specific customer accounts can connect and (b) customers can't see other customers' traffic.",
+      "question": "Which TWO PrivateLink configurations IMPLEMENT these requirements?",
+      "choices": [
+        "Pass-through billing in PrivateLink ensures the producer is charged for endpoint hours and data transfer regardless of which side initiated the connection",
+        "Configure the customer-side Interface Endpoint to use the producer's KMS key for end-to-end encryption \u2014 without this, traffic between consumer and producer is in plaintext on the AWS network",
+        "Configure the customer-side Interface Endpoint with a 'tenant-isolation' flag \u2014 the flag forces traffic into a dedicated VPC overlay invisible to other tenants",
+        "Endpoint Services natively isolate each consumer's traffic \u2014 connections are independently NLB-routed; no consumer can see another's traffic without compromising the NLB",
+        "Configure the VPC Endpoint Service with an allowed-principals list explicitly listing each customer's AWS account or IAM principal \u2014 connections from non-allowed accounts are rejected at endpoint creation"
+      ],
+      "correctMulti": [
+        3,
+        4
+      ],
+      "explanation": "PrivateLink security and isolation:\n\u2022 ALLOWED PRINCIPALS: VPC Endpoint Service has a list of allowed consumer principals. Connections from non-listed are rejected. Acceptance can be auto or manual.\n\u2022 TRAFFIC ISOLATION: each consumer's Interface Endpoint creates its own ENI; traffic flows independently to the producer's NLB; consumers cannot see each other's traffic.\n\nC is fabricated. D is wrong: PrivateLink traffic is encrypted in transit by AWS networking; the KMS-key claim is fabricated. E is wrong: consumer pays for their endpoint hours and data processing; producer pays NLB costs.",
+      "pattern": "PrivateLink security: allowed-principals list + manual acceptance for tighter control; endpoint policies on consumer side restrict endpoint usage; producer-side IAM/SigV4 for application-layer auth. CloudTrail logs all endpoint events.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Manage Endpoint Service permissions",
+          "url": "https://docs.aws.amazon.com/vpc/latest/privatelink/configure-endpoint-service.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc007",
+      "scenario": "A team's internal microservices need automatic service discovery: Service A should find healthy instances of Service B without hardcoded endpoints, with health checking and DNS-based or API-based lookup.",
+      "question": "Which AWS service is PURPOSE-BUILT for service discovery?",
+      "choices": [
+        "AWS Systems Manager Parameter Store with service endpoints stored as parameters \u2014 applications retrieve current endpoint URLs from Parameter Store on each request",
+        "AWS Cloud Map \u2014 managed service discovery with custom namespaces (private DNS, public DNS, or HTTP API discovery); supports health checks; integrates with ECS service discovery, App Runner, Lambda; provides DNS-based or API-based lookup",
+        "Amazon EventBridge with the service-discovery event bus \u2014 services publish their endpoints to the bus and consumers subscribe to receive endpoint updates",
+        "Amazon Route 53 private hosted zones manually maintained per service \u2014 applications query hostnames and Route 53 returns the configured records"
+      ],
+      "correct": 1,
+      "explanation": "AWS Cloud Map is the dedicated service discovery service:\n\u2022 NAMESPACES: private DNS, public DNS, or HTTP-only.\n\u2022 SERVICES + INSTANCES: register dynamic IPs/ports; Cloud Map resolves DNS or API queries.\n\u2022 HEALTH CHECKS integrated; unhealthy instances removed.\n\u2022 ECS NATIVE INTEGRATION: ECS service discovery uses Cloud Map under the hood.\n\nB: hand-maintained Route 53 records don't auto-update. C, D are misuses.",
+      "pattern": "Service discovery: Cloud Map (managed AWS-native), Consul (multi-cloud), Kubernetes built-in (CoreDNS in EKS), VPC Lattice (mesh + discovery).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Cloud Map",
+          "url": "https://docs.aws.amazon.com/cloud-map/latest/dg/what-is-cloud-map.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc008",
+      "scenario": "A team has microservices on EKS calling AWS services (S3, DynamoDB, Secrets Manager). Network policy requires the AWS service traffic stays on AWS network. They also want IAM auth scoped per pod.",
+      "question": "Which COMBINATION fits this?",
+      "choices": [
+        "Configure a NAT Gateway in the EKS VPC and route AWS service traffic through it \u2014 the NAT Gateway uses AWS internal routing for AWS API endpoints, achieving private access without VPC endpoints",
+        "Use only EKS Pod Identity for IAM scoping; AWS service traffic automatically uses AWS internal routing without VPC endpoints when pods have correct IAM permissions",
+        "Use Cloud Map for service discovery of AWS service endpoints; Cloud Map's AWS-service namespace provides private routing for service calls without VPC endpoints",
+        "Interface VPC Endpoints (PrivateLink) for the AWS services (Secrets Manager, KMS) + Gateway VPC Endpoints (S3, DynamoDB) in the EKS VPC; pods authenticate via IRSA or EKS Pod Identity for per-pod IAM; endpoint policies + IAM together enforce least privilege"
+      ],
+      "correct": 3,
+      "explanation": "EKS + AWS services + private network + per-pod IAM:\n\u2022 VPC ENDPOINTS for the AWS services. Gateway endpoints for S3/DDB. Interface endpoints for Secrets Manager, KMS, ECR, STS, etc.\n\u2022 PER-POD IAM via IRSA (OIDC-based) or EKS Pod Identity (newer, simpler).\n\u2022 ENDPOINT POLICIES on the VPC endpoints further restrict allowed actions.\n\u2022 Combined: traffic stays on AWS, each pod's actions are scoped, defense in depth.\n\nB: without VPC endpoints, traffic hits public AWS endpoints via NAT/IGW. C: NAT Gateway uses internet routing. D: Cloud Map is for discovery, not network routing.",
+      "pattern": "EKS network privacy: VPC endpoints (Gateway for S3/DDB, Interface for the rest) + IRSA/Pod Identity for IAM scoping + endpoint policies + private subnets only.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Connect to AWS services from EKS privately",
+          "url": "https://docs.aws.amazon.com/eks/latest/userguide/private-clusters.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc009",
+      "scenario": "A team has a public-facing API behind an Application Load Balancer. They want to add: rate limiting per source IP, OWASP Top 10 protection, bot detection, CAPTCHA challenge for suspicious requests.",
+      "question": "Select the TWO components of the AWS L7 protection pattern in front of an ALB.",
+      "choices": [
+        "AWS PrivateLink endpoints between the ALB and clients \u2014 PrivateLink encrypts and inspects the connection layer for L7 threats",
+        "AWS Shield Standard (automatically enabled, free) for L3/L4 DDoS protection on AWS public-facing endpoints including the ALB",
+        "Amazon GuardDuty's WAF protection mode \u2014 GuardDuty extends WAF rules with ML-based detection of L7 attacks",
+        "AWS WAF associated with the ALB \u2014 managed rule groups (CommonRuleSet, KnownBadInputs, BotControl), rate-based rules, CAPTCHA action available on rules",
+        "AWS Network Firewall in front of the ALB \u2014 Network Firewall provides L7 inspection beyond what WAF can do for ALB traffic"
+      ],
+      "explanation": "(D) WAF is the L7 protection layer. (B) Shield Standard is the always-on L3/L4 protection that complements WAF. Wrong: (E) Network Firewall is for VPC east-west and north-south layer 3/4 filtering, not the AWS-recommended L7 protection in front of ALB. (A) PrivateLink doesn't perform L7 inspection. (C) GuardDuty doesn't have a 'WAF protection mode'.",
+      "pattern": "L7 + L3/4 protection = WAF (L7) + Shield Standard (L3/4).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS WAF managed rules",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-list.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "ssc010",
+      "scenario": "A team has microservices using gRPC for service-to-service calls. They want HTTP/2 + bidirectional streaming + load balancing across backend instances. The traffic is internal (within VPC).",
+      "question": "Which load balancer FITS gRPC?",
+      "choices": [
+        "Gateway Load Balancer (GWLB) \u2014 GWLB is for L3 traffic appliance insertion and is the AWS-recommended path for gRPC due to its L3 transparent routing",
+        "Network Load Balancer (NLB) \u2014 gRPC requires L4 routing because HTTP/2 multiplexing needs raw TCP; NLB is the only AWS load balancer that supports gRPC",
+        "Classic Load Balancer (CLB) \u2014 CLB's HTTP/2 layer supports gRPC via its TCP listener mode",
+        "Application Load Balancer (ALB) with the HTTPS listener and gRPC target group protocol \u2014 ALB supports gRPC natively (HTTP/2 + bidirectional streaming + per-RPC routing rules); register target groups with the gRPC protocol type"
+      ],
+      "correct": 3,
+      "explanation": "ALB supports gRPC natively:\n\u2022 PROTOCOLS: target group can be HTTP, HTTPS, GRPC.\n\u2022 HTTP/2: ALB always speaks HTTP/2 to clients; backend can be HTTP/1.1, HTTP/2, or gRPC.\n\u2022 gRPC features: bidirectional streaming, per-RPC routing rules (path-based on RPC method), gRPC status code mapping for health checks.\n\nB is wrong: NLB does L4; gRPC works on NLB but loses load-balancing intelligence (sticks to TCP connections). C: GWLB is for inline appliance traffic. D: CLB is legacy, doesn't natively support gRPC.",
+      "pattern": "Load balancer choice: ALB for HTTP/HTTPS/gRPC + L7 features. NLB for raw TCP/UDP, ultra-low latency. GWLB for inline L3 appliance insertion. CLB only for legacy migration. For internal cross-VPC mesh: VPC Lattice over plain ALB.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "ALB gRPC support",
+          "url": "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc011",
+      "scenario": "An organization runs many microservices and wants third-party security appliances (Palo Alto, Check Point, Fortinet) inserted in the traffic path for east-west and north-south inspection. They want centralized appliances scaling horizontally.",
+      "question": "Select the TWO Gateway Load Balancer characteristics that enable transparent L3 appliance insertion.",
+      "choices": [
+        "PrivateLink-based routing to appliances in other VPCs \u2014 GWLB exposes appliances via PrivateLink so cross-VPC traffic is inspected via the PrivateLink path",
+        "GENEVE encapsulation \u2014 GWLB encapsulates the original packet (preserving source/destination/payload) and delivers to the appliance for inspection; the appliance returns the packet via GWLB",
+        "Layer 4 load balancing across appliances \u2014 GWLB distributes connections across appliances using TCP-level load balancing identical to NLB",
+        "Transparent network gateway behavior \u2014 GWLB integrates with VPC routing so traffic flows through the appliance fleet without changing the application's networking stack",
+        "TLS termination \u2014 GWLB terminates TLS, decrypts the traffic, and forwards plaintext to the appliance for inspection"
+      ],
+      "explanation": "(B) GENEVE encapsulation is GWLB's mechanism for delivering original packets to L3 appliances. (D) Transparent integration with VPC routing makes appliance insertion invisible to application networking. Wrong: (E) GWLB doesn't terminate TLS \u2014 that would defeat transparent L3 inspection. (C) GWLB is L3, not L4. (A) GWLB does support cross-VPC via VPC endpoints (GWLB endpoint type), but that's not its defining feature.",
+      "pattern": "Gateway Load Balancer = GENEVE encapsulation + transparent VPC-routing integration.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Gateway Load Balancer",
+          "url": "https://docs.aws.amazon.com/elasticloadbalancing/latest/gateway/introduction.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "ssc012",
+      "scenario": "A team's Lambda functions need to call internal microservices running in private subnets in another VPC. Some functions need very low latency.",
+      "question": "Select the TWO viable architectures for Lambda \u2192 cross-VPC private service.",
+      "choices": [
+        "Lambda VPC connectivity is unsuitable for cross-VPC service calls \u2014 Lambda always uses NAT internally and must call services via public IPs",
+        "Producer service exposed via PrivateLink Endpoint Service; Lambda configured with VPC connectivity in a VPC that has an Interface VPC Endpoint pointing to the producer service",
+        "Lambda's HTTP-only mode talks directly to public service endpoints; configure the producer service to expose a public IP filtered by IAM authentication",
+        "Lambda configured with VPC connectivity (ENI in the consumer's VPC) \u2192 traffic routed via TGW or VPC peering to the producer VPC where the service is reachable",
+        "Lambda Function URLs as a proxy: configure a Lambda Function URL on the producer side and call it from the consumer Lambda; Function URLs provide cross-VPC private connectivity"
+      ],
+      "correctMulti": [
+        1,
+        3
+      ],
+      "explanation": "Lambda \u2192 cross-VPC private services:\n\u2022 A: Lambda + VPC \u2192 TGW/peering. Standard pattern. Lambda creates ENIs in configured VPC subnets; from there, normal VPC routing applies.\n\u2022 B: Lambda + VPC \u2192 PrivateLink endpoint. Producer publishes Endpoint Service; consumer's VPC has Interface Endpoint; Lambda reaches via the endpoint. Scales without TGW.\n\nC violates 'private service' assumption. D is wrong: Lambda VPC connectivity is well-supported. E: Function URLs are public endpoints (with optional IAM auth), not cross-VPC private.",
+      "pattern": "Lambda \u2192 internal service: 1) Lambda + VPC + TGW/peering for general cross-VPC. 2) Lambda + VPC + PrivateLink for service-specific exposure. 3) Lambda + VPC Lattice for service-mesh patterns with auth.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Configuring Lambda VPC access",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc013",
+      "scenario": "A SaaS provider uses PrivateLink to expose their API to enterprise customers. The provider needs to identify WHICH customer is making each API call (for usage attribution and per-tenant rate limiting).",
+      "question": "How can the SaaS provider IDENTIFY the calling customer?",
+      "choices": [
+        "Customer attribution is impossible with PrivateLink \u2014 the SaaS provider must use a different exposure model for per-tenant attribution because PrivateLink obscures the consumer side by design. Use API Gateway with API keys or Cognito user pools instead for explicit per-tenant identity in the request",
+        "On the producer side, inspect the connection's source IP and reverse-look it up against the registered consumer accounts via the VPC Endpoint Service connections list \u2014 each connection is associated with the consumer account ID; combine with application-layer auth (mTLS, API keys, IAM/SigV4) for end-to-end attribution",
+        "PrivateLink's source-IP preservation passes the consumer's IAM principal ARN to the producer's NLB target as the source identity. The preservation feature includes the consumer's principal in the connection metadata so the producer can read the IAM ARN from the proxy headers and attribute the call",
+        "PrivateLink automatically populates an X-AWS-Consumer-Account-ID header on every request \u2014 the producer just reads this header for attribution. The header is added by the PrivateLink data plane based on the consumer's account ID at the endpoint level, providing transparent attribution without consumer-side configuration"
+      ],
+      "correct": 1,
+      "explanation": "Customer attribution in PrivateLink SaaS:\n\u2022 AT NETWORK LAYER: VPC Endpoint Service maintains connection list; each connection associated with consumer's AWS account. Connection-level \u2014 but not request-level \u2014 origin.\n\u2022 AT APPLICATION LAYER (recommended for production): customers authenticate via mTLS, API keys, or IAM/SigV4. Request-level attribution.\n\nCombining both: validate auth credential AND verify source connection (defense in depth).\n\nB: no built-in X-AWS-Consumer-Account-ID header. C: PrivateLink doesn't pass IAM identity. D: attribution IS possible.",
+      "pattern": "SaaS over PrivateLink \u2014 tenant identification: connection-level (consumer account from endpoint metadata) + application-level (mTLS or API keys or IAM/SigV4). Per-tenant rate limiting via API Gateway usage plans. Per-tenant logging.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Identify caller in PrivateLink",
+          "url": "https://docs.aws.amazon.com/vpc/latest/privatelink/configure-endpoint-service.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc014",
+      "scenario": "An organization wants many internal teams' microservices to find and call each other across VPCs and accounts using simple service names, with auth and observability \u2014 without each team setting up their own networking.",
+      "question": "Which architecture FITS?",
+      "choices": [
+        "Use AWS Cloud Map alone \u2014 Cloud Map's service discovery solves cross-VPC/cross-account microservice connectivity end to end including auth and observability",
+        "Centralize all microservices in a single mega-VPC across all teams \u2014 eliminates the cross-VPC complexity by removing the boundaries",
+        "VPC Lattice service network shared via RAM with consumer accounts; producer teams register their services in the network; consumer teams call other services using service-network DNS names; auth via IAM auth policies; CloudWatch metrics + access logs for observability",
+        "Each team builds their own peering or PrivateLink topology to discover and call other services \u2014 distributed networking is the most scalable pattern for many-team microservice architectures"
+      ],
+      "correct": 2,
+      "explanation": "VPC Lattice for org-wide microservice mesh:\n\u2022 SERVICE NETWORK: logical grouping; share via RAM with all consumer accounts/OUs.\n\u2022 PRODUCERS: register services (HTTP/HTTPS/gRPC, targets EC2/IP/ALB/Lambda/ECS).\n\u2022 CONSUMERS: associate VPCs with the service network; reach producer services via service-network DNS.\n\u2022 AUTH: IAM auth policies on each service.\n\u2022 OBSERVABILITY: CloudWatch metrics, access logs.\n\nB describes the unmaintainable bespoke approach. C: Cloud Map is discovery only. D: mega-VPC defeats team isolation.",
+      "pattern": "Org-wide service mesh: VPC Lattice service network + RAM share. Compare to per-team PrivateLink pairs (works for few services). Lattice's value: cross-account, cross-VPC, IAM-auth, no sidecars.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "VPC Lattice service networks",
+          "url": "https://docs.aws.amazon.com/vpc-lattice/latest/ug/service-networks.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc015",
+      "scenario": "A team uses internal ALBs as the entry point to their microservices. They want to add mutual TLS (mTLS) so consumers prove their identity before reaching the service.",
+      "question": "Does ALB support mTLS, and what's the configuration?",
+      "choices": [
+        "mTLS is only supported on CloudFront and API Gateway; for ALB, implement mTLS at the application layer by terminating TLS at ALB and validating client certs in the backend application code. The application-layer pattern works around ALB's lack of native mTLS support while preserving end-to-end client-cert authentication",
+        "No \u2014 mTLS is only available on Network Load Balancer; ALB cannot terminate mTLS. Migrate to NLB if mTLS is required because ALB's listener model intentionally separates from the Layer 7 features of mTLS, with NLB providing the lower-level handshake control needed for client-cert validation",
+        "Yes \u2014 ALB supports mTLS (since 2023). Configure on HTTPS listener: mTLS mode (verify, passthrough), upload a TRUST STORE (CA certificates), per-rule mTLS verification optional. ALB validates client cert and forwards request with cert details in headers (x-amzn-mtls-clientcert-*); your application reads the headers for cert-bound identity",
+        "Yes \u2014 ALB has a special 'mtls-passthrough' mode that forwards the encrypted client connection to the backend without ALB doing certificate validation. The passthrough mode lets the backend service handle the mTLS handshake while ALB acts as a transparent layer-4 proxy for the encrypted stream"
+      ],
+      "correct": 2,
+      "explanation": "ALB mTLS (released 2023):\n\u2022 MODES: 'verify' (ALB validates client cert against trust store), 'passthrough' (ALB forwards without validation, backend validates).\n\u2022 TRUST STORE: collection of CA certificates uploaded; ALB accepts client certs signed by these CAs.\n\u2022 HEADERS: ALB forwards client cert details to backend \u2014 x-amzn-mtls-clientcert-leaf, x-amzn-mtls-clientcert-issuer, x-amzn-mtls-clientcert-subject, x-amzn-mtls-clientcert-validity, x-amzn-mtls-clientcert-serial-number.\n\nB is wrong: ALB DOES support mTLS. C is partially right (CloudFront/API Gateway have mTLS too). D: passthrough mode exists but the question is about validation.",
+      "pattern": "mTLS termination: ALB, NLB (since 2023), CloudFront, API Gateway. Manage trust stores via ACM. Distribute client certs via Secrets Manager or your PKI.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "ALB mutual TLS",
+          "url": "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/mutual-authentication.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc016",
+      "scenario": "A migration plan calls for moving services off App Mesh. The services are currently on EKS with Envoy sidecars and use App Mesh's virtual nodes/services.",
+      "question": "Which migration paths are AWS-RECOMMENDED for App Mesh users?",
+      "choices": [
+        "Migrate to Amazon VPC Lattice for managed mesh capabilities (no sidecars, IAM auth, cross-VPC) OR to Istio on EKS for full Istio feature set with continued sidecar-based mesh; AWS provides migration guides for both paths and announced App Mesh end-of-support timeline",
+        "Migrate to Application Load Balancer per service \u2014 internal ALBs replace App Mesh's virtual services with equivalent functionality. Each microservice gets its own internal ALB with target groups for the service's tasks, providing the routing and health-check capabilities that App Mesh handled previously",
+        "Stay on App Mesh indefinitely \u2014 AWS will continue supporting App Mesh as a community-maintained open-source project after end-of-life. The community-maintained model means feature development slows but the existing functionality remains stable, suitable for workloads not requiring new features",
+        "Migrate to AWS Cloud Map only \u2014 Cloud Map covers all App Mesh features including L7 routing, retry policies, and observability. Cloud Map's service-discovery primitives plus the ALB integration provide equivalent functionality to App Mesh's virtual services without requiring a sidecar mesh"
+      ],
+      "correct": 0,
+      "explanation": "App Mesh deprecation:\n\u2022 AWS announced End-of-Support timeline; App Mesh is being retired.\n\u2022 MIGRATION OPTIONS:\n  - VPC LATTICE: managed mesh, no sidecars, IAM auth, cross-VPC and cross-account. Best for new builds.\n  - ISTIO ON EKS: full Istio feature set, sidecar-based, OSS, more control but more ops.\n  - LINKERD/CONSUL CONNECT: alternative service meshes.\n  - REMOVE MESH: if you only used basic features, internal ALBs + Cloud Map might suffice.\n\nB: Cloud Map is service discovery only. C: ALBs lose mesh features. D: App Mesh is being end-of-supported.",
+      "pattern": "Service mesh post-App-Mesh: VPC Lattice (managed, AWS-recommended), Istio on EKS (full features), Linkerd/Consul (alternatives). Avoid building new on App Mesh.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS App Mesh end of support",
+          "url": "https://aws.amazon.com/app-mesh/"
+        }
+      ]
+    },
+    {
+      "id": "ssc017",
+      "scenario": "A SaaS provider wants to expose a service to consumers VIA the consumer's existing on-prem network, NOT requiring the consumer to deploy AWS infrastructure.",
+      "question": "Which AWS pattern FITS this 'expose to on-prem consumers' use case?",
+      "choices": [
+        "Producer publishes a PrivateLink Endpoint Service; consumer creates an Interface VPC Endpoint in a VPC that has Direct Connect or Site-to-Site VPN connectivity to the consumer's on-prem; on-prem clients reach the endpoint's private IPs over their hybrid link as if local. Alternative: producer exposes a public ALB + WAF + IP allow-listing if private connectivity isn't required",
+        "Consumer must establish AWS Direct Connect to the producer's AWS account directly \u2014 only DX provides on-prem-to-AWS-service connectivity at the bandwidth and reliability needed for production SaaS consumption. Each consumer pays for their DX provisioning to the producer's region",
+        "Producer must establish a VPN tunnel to each on-prem consumer datacenter \u2014 VPN is the only AWS pattern for on-prem-to-AWS service consumption when the consumer doesn't have AWS infrastructure. The producer-side VPN endpoints scale with consumer count, with each consumer getting a dedicated tunnel",
+        "Producer publishes the service on a public-facing ALB and the consumer reaches it via internet \u2014 consumers without AWS infrastructure cannot use PrivateLink because PrivateLink endpoints require a VPC. The public ALB with WAF and API key authentication provides the cross-customer connectivity model"
+      ],
+      "correct": 0,
+      "explanation": "Hybrid PrivateLink for on-prem consumers:\n\u2022 Consumer needs SOME AWS presence (a VPC connected to on-prem via DX or VPN).\n\u2022 In that VPC, consumer creates an Interface Endpoint to the producer's Endpoint Service.\n\u2022 On-prem clients reach the endpoint's private IPs via their existing DX/VPN.\n\u2022 ALTERNATIVE: public-facing ALB + WAF + IP allow-listing.\n\nB is wrong: hybrid PrivateLink works. C: complex and unusual. D: VPN per-customer doesn't scale.",
+      "pattern": "Hybrid service exposure: hybrid PrivateLink (consumer hybrid VPC + DX/VPN). Public exposure: public ALB + WAF + IP allowlists. Cross-region PrivateLink for global SaaS.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "PrivateLink hybrid",
+          "url": "https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-share-your-services.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc018",
+      "scenario": "A team's microservices use API Gateway as a managed front door. They want to choose between REST API and HTTP API based on actual feature differences.",
+      "question": "Select the TWO statements that correctly distinguish API Gateway REST API from HTTP API.",
+      "choices": [
+        "HTTP API is leaner and ~70% cheaper per million requests; supports JWT authorizers (Cognito, third-party OIDC), Lambda authorizer, IAM auth; lacks API keys/usage plans, request validation, and request/response transformation",
+        "API Gateway WebSocket and REST APIs share identical pricing tiers and feature sets; HTTP API is for non-AWS-hosted backends only",
+        "REST API supports more features: API keys + usage plans, request/response transformation, request validation, AWS WAF integration, private API via VPC Endpoint, broader auth options (IAM, Cognito, Lambda authorizer). Costs more per million requests",
+        "HTTP API supports a strictly larger feature set than REST API; REST API is being deprecated in favor of HTTP API",
+        "WebSocket APIs are a third type of API Gateway; for stateful bidirectional communication, neither REST nor HTTP API supports WebSocket \u2014 use the dedicated WebSocket API"
+      ],
+      "correctMulti": [
+        0,
+        2
+      ],
+      "explanation": "API Gateway types:\n\u2022 REST API: feature-rich. API keys + usage plans (per-customer rate limits). Request validation. Request/response transformation (VTL mapping templates). WAF integration. Cognito + Lambda + IAM authorizers. ~$3.50 per million.\n\u2022 HTTP API: leaner, faster, cheaper. JWT authorizers. Lambda + IAM authorizers. CORS support. ~$1.00 per million. Lacks: API keys, request validation, transformation, private VPC endpoint mode.\n\u2022 WEBSOCKET API: separate type for bidirectional persistent connections.\n\nC is wrong (REST has features HTTP API lacks). E: WebSocket has its own pricing.",
+      "pattern": "API Gateway choice: REST API for full feature set. HTTP API for cost-conscious cases needing JWT auth + simple routing. WebSocket for stateful real-time. AppSync for GraphQL. App Runner for managed container HTTP.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Choose between REST and HTTP API",
+          "url": "https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-vs-rest.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc019",
+      "scenario": "An internal API exposed via internal ALB is consumed by 50 different microservices. The team wants centralized auth/authz: only specific microservices should be able to call specific paths. They don't want to modify each service to handle auth.",
+      "question": "Which architecture IMPLEMENTS centralized internal-API auth without service code changes?",
+      "choices": [
+        "Migrate from internal ALB to VPC Lattice \u2014 Lattice provides built-in IAM auth policies on services, scoped per service or per path; consumer microservices' IAM roles determine access; no application-side auth code needed; observability and logging come along for free",
+        "Add an additional layer of internal Application Load Balancers between consumers and the original ALB \u2014 chained ALBs provide centralized auth via their multi-tier listener rules",
+        "Configure VPC Network ACLs at the ALB subnet to allow only specific source IPs of authorized services \u2014 NACL-based filtering provides per-service authentication for internal traffic",
+        "Use AWS WAF on the internal ALB with custom rules matching client identity headers; the ALB validates headers before forwarding; consumers must include identity headers"
+      ],
+      "correct": 0,
+      "explanation": "Centralized internal-API auth via VPC Lattice:\n\u2022 Each Lattice SERVICE has an auth policy (IAM JSON).\n\u2022 Auth policy specifies WHICH PRINCIPALS can access (consumer microservice's IAM role) and WHAT (paths, methods, conditions).\n\u2022 Lattice intercepts each request, validates SigV4-signed identity, enforces policy.\n\u2022 Consumers use AWS SDK to make signed requests; Lattice authenticates and authorizes.\n\u2022 Observability: CloudWatch metrics per consumer per service.\n\nB: chained ALBs add layers without solving auth. C: NACLs filter by IP, not identity; brittle. D: WAF rules matching headers \u2014 headers are app-controlled; not equivalent to identity-based auth.",
+      "pattern": "Identity-based service auth: VPC Lattice IAM auth policies (managed, no app changes). Alternative: service mesh (Istio) with mTLS and policy. Alternative: each service implements OAuth/OIDC token validation.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "VPC Lattice auth policies",
+          "url": "https://docs.aws.amazon.com/vpc-lattice/latest/ug/auth-policies.html"
+        }
+      ]
+    },
+    {
+      "id": "ssc020",
+      "scenario": "A high-throughput trading application needs ultra-low latency between microservices in the same VPC. They've measured ALB adds ~1ms per call. They want to remove the load balancer for hot paths while keeping it for control-plane traffic.",
+      "question": "Which architecture FITS this 'bypass-LB-for-hot-path' optimization?",
+      "choices": [
+        "Configure ALB in 'pass-through' mode that bypasses load-balancing logic for known hot endpoints \u2014 adds zero latency for those paths",
+        "Replace ALB with NLB \u2014 NLB always adds zero latency because it operates at L4; latency-sensitive applications must use NLB",
+        "Use AWS Direct Connect within the VPC \u2014 DX provides sub-millisecond latency for hot-path service-to-service calls",
+        "Use Cloud Map for service discovery \u2014 clients call individual healthy instance IPs directly via DNS or API, bypassing the ALB entirely for hot paths; ALB remains for general use; combine with client-side load balancing in the SDK"
+      ],
+      "correct": 3,
+      "explanation": "Latency optimization for hot paths:\n\u2022 PROBLEM: ALB adds latency due to L7 processing.\n\u2022 SOLUTION: client-side load balancing. Clients query Cloud Map for healthy instance IPs, then connect directly via TCP/HTTP. Bypasses LB hop entirely.\n\u2022 AWS-NATIVE PATTERN: ECS service discovery (Cloud Map) \u2192 SDK does client-side LB.\n\u2022 TRADE-OFF: more client complexity (handle health, retries, distribution); less centralized control.\n\nB: ALB doesn't have a bypass mode. C: NLB latency is lower but not zero. D: DX is for hybrid, not within-VPC.",
+      "pattern": "Latency optimization spectrum: ALB (rich features, ~1ms) \u2192 NLB (raw TCP/UDP, sub-ms) \u2192 client-side LB via service discovery (no hop, more client logic) \u2192 cluster placement groups + ENA + SR-IOV (ultra-low latency).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Service discovery for ECS",
+          "url": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-discovery.html"
+        }
+      ]
+    }
+  ]
+}

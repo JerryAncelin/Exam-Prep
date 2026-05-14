@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "ML/AI Foundations",
+    "id": "ml-ai-foundations",
+    "difficulty": "expert",
+    "description": "SageMaker training and inference, feature stores, pipelines, AI services (Comprehend, Translate, Polly, Transcribe, Textract, Rekognition), Glue ML, and orchestration trade-offs."
+  },
+  "questions": [
+    {
+      "id": "ml001",
+      "scenario": "A healthcare ML team needs to train an XGBoost model on 4 TB of tabular patient data in S3. Training takes about 10 hours on p3 instances. The team wants reproducibility (every run logs exact hyperparameters, dataset version, code, metrics, and produces a comparable model) with minimal custom infrastructure.",
+      "question": "Select the TWO components that together deliver reproducible SageMaker training.",
+      "choices": [
+        "SageMaker ML Lineage Tracking \u2014 automatically captures lineage from datasets and code through training runs to models and metrics",
+        "Amazon EMR Spark jobs orchestrated by Apache Airflow on Amazon MWAA; reproducibility comes from version-controlling the DAG and the Spark job parameters in Git",
+        "SageMaker Pipeline with TrainingStep \u2014 pipeline definition versions the dataset S3 URI, container image URI, hyperparameters, and entrypoint code",
+        "Amazon SageMaker Canvas with the dataset registered as a Canvas dataset; Canvas tracks model versions and dataset versions automatically through its UI history",
+        "Amazon Bedrock model customization (fine-tuning) jobs with the dataset uploaded to the customization S3 location; Bedrock automatically captures the lineage of customized models"
+      ],
+      "explanation": "(C) Pipelines version the training step inputs and parameters. (A) ML Lineage Tracking automatically captures the connection between datasets, code, and models. Together they form the reproducible-training stack. Wrong: (B) MWAA + EMR can be made reproducible but requires building lineage manually. (E) Bedrock fine-tuning is for foundation model customization, not arbitrary tabular training. (D) Canvas is a no-code tool for business users.",
+      "pattern": "Reproducible training = SageMaker Pipelines + ML Lineage Tracking.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon SageMaker Pipelines",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/pipelines-sdk.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        2
+      ]
+    },
+    {
+      "id": "ml002",
+      "scenario": "An online retail team trains a recommender model and needs the same set of features available consistently in two contexts: (1) batch training jobs that build the model on historical features (point-in-time correctness required \u2014 a feature value at training time must be the value as of that historical timestamp, not the current value), and (2) online inference that needs single-digit-millisecond lookup of the latest feature values for live users.",
+      "question": "Select the TWO SageMaker Feature Store properties that together support both training and online inference.",
+      "choices": [
+        "Offline store (S3-backed) \u2014 provides time-travel/point-in-time queries for training, allowing the training job to read features as of historical event timestamps",
+        "Online store (DynamoDB-backed) \u2014 provides single-digit-millisecond reads of the latest feature values for live inference at the user/transaction level",
+        "Aurora PostgreSQL with PITR \u2014 training queries use AS-OF historical snapshots; inference uses Aurora's read replicas with RDS Proxy",
+        "Glue ETL job that exports DynamoDB to Parquet daily \u2014 the Parquet export gives historical feature snapshots for training while DynamoDB serves online inference",
+        "ElastiCache for Redis for online reads with the latest features; for training, reconstruct point-in-time values by querying the source operational databases"
+      ],
+      "explanation": "(B) Online store gives low-latency reads for live inference. (A) Offline store on S3 supports point-in-time queries for training. Both are first-class Feature Store primitives, not customer-built. Wrong: (C/D/E) all describe the build-it-yourself version of the same pattern that Feature Store provides natively, missing managed point-in-time joins.",
+      "pattern": "ML feature dual access = Feature Store online (DynamoDB) + offline (S3).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon SageMaker Feature Store",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/feature-store.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "ml003",
+      "scenario": "An ML team deploys a model behind SageMaker real-time inference. Traffic varies heavily \u2014 quiet for 8 hours overnight, then highly variable during the day. They want pay-per-use semantics during quiet periods (no instance billing while idle) but predictable single-digit-millisecond latency when invoked. Model size is 1.5 GB.",
+      "question": "Which inference option fits?",
+      "choices": [
+        "SageMaker Serverless Inference \u2014 serverless endpoints have no instance hours during idle and scale automatically; cold starts apply but warm invocations are low-millisecond.",
+        "SageMaker Asynchronous Inference \u2014 async endpoints queue requests and process them on-demand without keeping instances warm.",
+        "SageMaker Batch Transform invoked from Lambda \u2014 Batch Transform spins up instances on-demand and tears them down after each batch.",
+        "SageMaker Real-time inference endpoint with auto-scaling minimum capacity 0 \u2014 auto-scaling will drop the endpoint to zero instances during quiet hours and scale up on traffic."
+      ],
+      "correct": 0,
+      "explanation": "Serverless Inference is exactly designed for variable/intermittent traffic with no instance hours during idle. Cold starts exist but warm-path latency is suitable. Option D is wrong \u2014 SageMaker real-time endpoint auto-scaling has a *minimum of 1* (you cannot scale to 0 instances on a real-time endpoint). Option B's Async Inference is for long-running inference with queuing \u2014 minutes, not milliseconds. Option C's Batch Transform has spin-up time on every batch.",
+      "pattern": "Pay-per-use real-time inference with cold-start tolerance = SageMaker Serverless Inference.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon SageMaker Serverless Inference",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/serverless-endpoints.html"
+        }
+      ]
+    },
+    {
+      "id": "ml004",
+      "scenario": "A data science team has built three models that improve in quality as more compute is spent: a small fast model, a medium model, a large slow model. They want a single endpoint where (1) most traffic uses the fast model, (2) a controllable percentage uses the medium model for shadow comparison, and (3) the team can shift traffic gradually toward the medium model if it performs well.",
+      "question": "Which SageMaker pattern implements this?",
+      "choices": [
+        "Deploy each model to its own SageMaker real-time endpoint and use Application Load Balancer weighted target groups in front of them; adjust weights to shift traffic.",
+        "Use SageMaker Production Variants on a single endpoint \u2014 define multiple variants (each with its own model and instance type) and assign initial weights; adjust weights via UpdateEndpointWeightsAndCapacities to shift traffic.",
+        "Use a SageMaker Multi-Model Endpoint (MME) with the three models loaded; route traffic by setting the TargetModel header per request.",
+        "Use SageMaker Inference Pipelines \u2014 chain the three models so each request flows through fast \u2192 medium \u2192 large and pick the highest-confidence response."
+      ],
+      "correct": 1,
+      "explanation": "Production Variants on a single SageMaker endpoint give weighted traffic splitting between model variants and support gradual shifts via UpdateEndpointWeightsAndCapacities \u2014 exactly the A/B/canary/shadow scenario. Option A works but adds an external load balancer when SageMaker has the capability built in. Option C's MME is for serving many models that share a container, with caller-driven model selection \u2014 not weighted A/B. Option D's Inference Pipelines run models in sequence, not parallel splits.",
+      "pattern": "Weighted A/B on SageMaker = Production Variants with traffic weights.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "SageMaker production variants",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/model-ab-testing.html"
+        }
+      ]
+    },
+    {
+      "id": "ml005",
+      "scenario": "An ML platform team must serve dozens of small per-customer models (one model per tenant). Models are small (under 100 MB), invocation traffic per tenant is low and bursty, and the team wants to avoid running an endpoint per tenant. They are willing to accept some cold-start latency on rarely-used tenants.",
+      "question": "Which deployment pattern fits?",
+      "choices": [
+        "SageMaker Serverless Inference, one endpoint per tenant \u2014 each scales to zero so per-endpoint cost is minimal.",
+        "SageMaker Multi-Container Endpoint \u2014 host all tenants in different containers on one endpoint; specify the container per request.",
+        "Deploy each tenant's model to its own EC2 instance and put an Application Load Balancer in front; rely on EC2 stop/start to avoid idle billing.",
+        "SageMaker Multi-Model Endpoint (MME) \u2014 host all tenant models on one endpoint; requests specify TargetModel; rarely-used models are unloaded and reloaded from S3 with cold-start."
+      ],
+      "correct": 3,
+      "explanation": "MME is the canonical AWS answer for serving many small models with shared compute and tolerable cold start \u2014 loads/unloads models from S3 on demand, sharing instance memory across tenants. Option A is workable but creates dozens or hundreds of endpoints; while each scales to zero, MME is more efficient at this scale and avoids account-level endpoint quotas. Option B's Multi-Container Endpoint is for different containers (different ML frameworks) on the same endpoint, not many models of the same kind. Option D is operationally heavy.",
+      "pattern": "Many small models sharing compute with cold-start tolerance = Multi-Model Endpoint.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Multi-model endpoints",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/multi-model-endpoints.html"
+        }
+      ]
+    },
+    {
+      "id": "ml006",
+      "scenario": "A data engineering team has 80 TB of raw event data in S3 that needs to be cleaned, joined with reference data, feature-engineered, then materialized as training data \u2014 80% standard SQL/Spark transformations plus 20% custom Python. They want a managed solution that scales to TB-scale, supports Spark, integrates with their existing data catalog, and minimizes custom infrastructure.",
+      "question": "Which is the best fit?",
+      "choices": [
+        "AWS Glue ETL jobs (Spark) reading from the Glue Data Catalog, writing intermediate datasets to S3, and a SageMaker Processing job for the final feature engineering step.",
+        "Amazon Redshift COPY into temporary tables, run SQL transformations, and UNLOAD back to S3 as Parquet.",
+        "AWS Lambda functions chained with Step Functions, processing data in 15-minute slices.",
+        "Amazon EMR clusters with Spark, manually managed, reading data through the Hive metastore."
+      ],
+      "correct": 0,
+      "explanation": "Glue ETL + Glue Data Catalog covers the bulk of SQL/Spark transformations as a managed service with no cluster management, and SageMaker Processing handles custom Python (managed, integrates with downstream training). Option B requires cluster management. Option C \u2014 Lambda's 15-minute limit and memory cap make it unworkable for TB-scale Spark. Option D works for some pipelines but TB-scale ELT through Redshift is more expensive than Spark on S3, and re-loading data into Redshift just to transform and unload it is an anti-pattern.",
+      "pattern": "Managed Spark for ML feature pipelines = Glue ETL + SageMaker Processing for custom code.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Glue",
+          "url": "https://docs.aws.amazon.com/glue/latest/dg/what-is-glue.html"
+        }
+      ]
+    },
+    {
+      "id": "ml007",
+      "scenario": "A team wants to call AWS managed AI services to (1) extract structured fields from invoices (vendor, total, line items), (2) detect personally identifiable information in customer support transcripts, and (3) translate user-generated content from English to 12 languages.",
+      "question": "Which mapping is correct?",
+      "choices": [
+        "(1) Amazon Textract AnalyzeExpense; (2) Amazon Comprehend DetectPiiEntities; (3) Amazon Translate.",
+        "(1) Amazon Rekognition DetectText; (2) Amazon Macie; (3) Amazon Polly.",
+        "(1) Amazon Comprehend; (2) Amazon Comprehend Medical; (3) Amazon Transcribe.",
+        "(1) Amazon Textract DetectDocumentText; (2) Amazon Macie; (3) Amazon Translate."
+      ],
+      "correct": 0,
+      "explanation": "AnalyzeExpense is the Textract API specifically for invoices/receipts (structured fields). Comprehend's DetectPiiEntities is for unstructured text PII detection. Translate handles language pairs. Option B confuses Rekognition (vision/OCR for general images) and Polly (text-to-speech, not translation), and Macie is for S3-resident data PII discovery. Option D's DetectDocumentText is generic OCR (no expense fields). Option C mismatches all three.",
+      "pattern": "Invoice extraction = Textract AnalyzeExpense; text PII = Comprehend DetectPiiEntities; translation = Translate.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Textract AnalyzeExpense",
+          "url": "https://docs.aws.amazon.com/textract/latest/dg/expensedocuments.html"
+        }
+      ]
+    },
+    {
+      "id": "ml008",
+      "scenario": "An e-commerce team needs personalized product recommendations on the site. They have user interaction history, item metadata, and want to start delivering recommendations within weeks, not months. The team has limited ML expertise and prefers a managed service over building a recommender model from scratch.",
+      "question": "Which service is the right fit?",
+      "choices": [
+        "Amazon SageMaker JumpStart \u2014 deploy a pretrained recommendation model from the JumpStart catalog and call its inference endpoint.",
+        "Amazon Forecast \u2014 managed forecasting service with collaborative filtering algorithms suitable for product recommendation.",
+        "Amazon Bedrock with a foundation model and a prompt that asks for recommendations based on user history.",
+        "Amazon Personalize \u2014 managed recommender service that ingests user-item interactions and item metadata, trains and hosts the model, and exposes recommendation APIs."
+      ],
+      "correct": 3,
+      "explanation": "Personalize is the managed AWS service for personalized recommendations from interaction data \u2014 exactly the use case, fastest path with limited ML expertise. Option A's JumpStart has pretrained models but you still own deployment, retraining, and feedback loops. Option C is a misuse of Bedrock \u2014 foundation models aren't designed to be recommender systems and won't outperform a real recommender. Option B \u2014 Forecast is for time-series forecasting, not collaborative filtering.",
+      "pattern": "Managed recommendations from interaction history = Amazon Personalize.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Personalize",
+          "url": "https://docs.aws.amazon.com/personalize/latest/dg/what-is-personalize.html"
+        }
+      ]
+    },
+    {
+      "id": "ml009",
+      "scenario": "A team trains a fraud-detection model in SageMaker. Auditors require that for every prediction served in production, the team can later explain (1) which input features most influenced the score and (2) detect when the input data distribution drifts from the training distribution so retraining can be triggered.",
+      "question": "Select the TWO SageMaker capabilities that together provide explainability and drift monitoring for production models.",
+      "choices": [
+        "Amazon CloudWatch metrics published from a custom Lambda that compares each prediction against a held-out validation set; detect drift via CloudWatch anomaly detection",
+        "SageMaker Clarify \u2014 provides feature attribution (SHAP-based) for explainability and bias reports per prediction or batch",
+        "SageMaker Experiments with auto-logging; compare every production prediction against the experiment baseline",
+        "SageMaker Model Monitor \u2014 runs scheduled monitoring jobs on baseline-vs-current data to detect data drift, model quality drift, bias drift, and feature attribution drift",
+        "AWS X-Ray traces on the inference endpoint with custom segments; analyze traces in CloudWatch Logs Insights for feature impact"
+      ],
+      "explanation": "(B) Clarify provides SHAP-based feature attribution and bias analysis. (D) Model Monitor runs scheduled drift detection on baselines. Wrong: (A) Build-it-yourself drift detection. (C) X-Ray is for tracing/latency. (E) Experiments tracks training runs, not real-time inference drift.",
+      "pattern": "Explainability + drift = SageMaker Clarify + Model Monitor.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Monitor models for data and model quality",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/model-monitor.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "ml010",
+      "scenario": "A SageMaker training job needs to read a 6 TB dataset stored in an S3 bucket. The team wants the fastest training start time and the lowest training-step I/O latency, accepting that the dataset doesn't fit in memory.",
+      "question": "Which input mode is best?",
+      "choices": [
+        "File mode \u2014 SageMaker downloads the entire dataset to the training instance EBS volume before training starts; subsequent reads are local-disk fast.",
+        "Pipe mode \u2014 SageMaker streams the data directly from S3 to the algorithm via Unix pipes; no full download is needed before training starts.",
+        "EFS mode \u2014 copy the dataset to an EFS mount and have the training job read from EFS; supports random access and parallel reads.",
+        "FastFile mode \u2014 SageMaker mounts S3 as if it were a local file system and streams data on-demand; training starts immediately without waiting for a full download."
+      ],
+      "correct": 3,
+      "explanation": "FastFile mode (the modern default for many use cases) gives both fast training start (no full pre-download) and on-demand streaming reads with file-system semantics. Option D's File mode forces a 6 TB pre-download \u2192 very slow start. Option B's Pipe mode also avoids pre-download but is sequential-streaming-only (no random access, no shuffling without re-priming). Option C's EFS mode adds a copy step + EFS throughput cost.",
+      "pattern": "Large S3 dataset, fast start, file semantics = FastFile mode.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Choose data input mode using SageMaker",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/model-access-training-data.html"
+        }
+      ]
+    },
+    {
+      "id": "ml011",
+      "scenario": "A team must run distributed training of a large vision model across 8 GPU instances. The model is too large for one GPU's memory, so they need model parallelism (sharding model parameters across GPUs) plus data parallelism. They want to use a managed distributed training capability without writing low-level NCCL or all-reduce code.",
+      "question": "Which SageMaker capability is appropriate?",
+      "choices": [
+        "SageMaker Pipe Mode with multiple data channels per worker \u2014 the algorithm reads partitioned shards and reduces gradients via the algorithm's built-in horovod integration.",
+        "SageMaker distributed training libraries \u2014 the SMDDP (data parallel) and SMP (model parallel) libraries provide AWS-optimized data and model parallelism on GPU instances without writing low-level collective code.",
+        "AWS Batch with multi-node parallel jobs \u2014 Batch coordinates the workers, and the training script handles parameter sharding via PyTorch's standard DDP.",
+        "AWS ParallelCluster with Slurm and a custom MPI training script \u2014 submit the training job as a Slurm job array."
+      ],
+      "correct": 1,
+      "explanation": "SageMaker's distributed training libraries (SMDDP for data parallel, SMP for model parallel) are AWS's managed answer \u2014 purpose-built for sharding large models without writing collective-comms code. Option B is wrong on facts: Pipe Mode is an input-mode for data feeding, unrelated to model-parallel sharding. Option C with Batch + DDP only does data parallelism; doesn't shard model parameters across GPUs. Option D's ParallelCluster is HPC-grade but not a managed training service \u2014 much higher operational overhead.",
+      "pattern": "Managed model + data parallelism on SageMaker = SMP and SMDDP libraries.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "SageMaker distributed training",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/distributed-training.html"
+        }
+      ]
+    },
+    {
+      "id": "ml012",
+      "scenario": "An ML team in a regulated industry needs to fine-tune a language model on confidential customer support transcripts. Requirements: (1) customer data must never leave the AWS account boundary, (2) the team prefers using a foundation model rather than training from scratch, (3) the fine-tuned model is used for internal classification tasks only.",
+      "question": "Which approach satisfies these requirements?",
+      "choices": [
+        "Send the transcripts to a public LLM API endpoint over the internet for fine-tuning; the resulting model is downloaded back into the account.",
+        "Use Amazon SageMaker JumpStart to deploy a pretrained Hugging Face model and fine-tune it on EC2 with the team's transcripts uploaded directly to the EC2 instance.",
+        "Use Amazon Bedrock model customization (fine-tuning) for a supported foundation model, with the customization training data in an S3 bucket in the same account; Bedrock fine-tuning isolates customer data and the resulting custom model is private to the account.",
+        "Use Amazon Q Business to ingest the transcripts as a data source and rely on Q's automatic retraining to produce a custom classifier."
+      ],
+      "correct": 2,
+      "explanation": "Bedrock model customization is the AWS-managed fine-tuning of supported foundation models \u2014 training data stays in your account's S3, the custom model is private, Bedrock does not use your data to train its base models. Option B is workable but JumpStart + EC2 fine-tuning has more moving parts. Option C is a non-starter (data leaves the account). Option D \u2014 Q Business is a generative-AI assistant for enterprise search/Q&A, not a custom classifier training service.",
+      "pattern": "In-account FM fine-tuning with data isolation = Bedrock model customization.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Custom models in Amazon Bedrock",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/custom-models.html"
+        }
+      ]
+    },
+    {
+      "id": "ml013",
+      "scenario": "A SageMaker batch transform job processes 50 GB of data nightly. The job currently takes 6 hours; the team wants it to complete in 2 hours and is willing to add cost. The processing is embarrassingly parallel.",
+      "question": "Which change is most likely to deliver the speedup?",
+      "choices": [
+        "Move the job to SageMaker Asynchronous Inference and submit all records as one request \u2014 async will internally parallelize the records.",
+        "Switch from Batch Transform to SageMaker Real-Time inference with auto-scaling; loop the dataset through the endpoint to take advantage of warm instances.",
+        "Increase the InstanceCount on the Batch Transform job to fan out the work across multiple instances, and set MaxPayloadInMB and BatchStrategy to MultiRecord with appropriate batching to keep each instance saturated.",
+        "Increase the InstanceType to a larger memory-optimized class so that more of the dataset fits in memory at once on a single instance."
+      ],
+      "correct": 2,
+      "explanation": "Batch Transform supports horizontal scaling via InstanceCount; for embarrassingly parallel work, fanning out delivers near-linear speedup. Tuning MaxPayloadInMB and BatchStrategy ensures each request maximizes throughput. Option D (bigger instance) only helps if the bottleneck is memory. Option B \u2014 looping through a real-time endpoint is an anti-pattern with per-call overhead. Option A is wrong \u2014 Async queues full requests; submitting all records as one request does not parallelize.",
+      "pattern": "Embarrassingly parallel batch inference = increase Batch Transform InstanceCount + MultiRecord batching.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Use Batch Transform",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/batch-transform.html"
+        }
+      ]
+    },
+    {
+      "id": "ml014",
+      "scenario": "A team has trained a model and wants to deploy it to edge devices (industrial cameras and gateways) for low-latency inference at remote facilities. Devices have limited compute and intermittent connectivity. The team needs (1) model compilation/optimization for the target hardware, (2) over-the-air updates of new model versions, and (3) telemetry of inference performance back to the cloud when connectivity is available.",
+      "question": "Select the TWO components of the AWS edge ML deployment stack.",
+      "choices": [
+        "AWS Outposts \u2014 deploys at each facility running a SageMaker endpoint; devices invoke the local Outposts endpoint",
+        "AWS Lambda@Edge \u2014 runs the model in CloudFront edge locations; devices invoke the nearest edge for inference",
+        "AWS Snowball Edge \u2014 stores the model on Snowball Edge appliances at each facility; new model versions are shipped via DataSync",
+        "AWS IoT Greengrass \u2014 deploys and runs the model at the edge with managed deployments, over-the-air updates, and telemetry through IoT Core",
+        "SageMaker Neo \u2014 compiles/optimizes the model for the target hardware (Greengrass-supported devices, Inferentia, Jetson, etc.) producing optimized binaries"
+      ],
+      "explanation": "(E) Neo handles model compilation/optimization for target hardware. (D) Greengrass is the edge runtime with OTA updates and telemetry. Wrong: (B) Lambda@Edge runs in CloudFront edges, not on the device. (A) Outposts is a 42U rack \u2014 oversized for industrial cameras. (C) Snowball Edge is a specialized appliance, not a fleet model deployment story.",
+      "pattern": "Edge ML = SageMaker Neo (compile) + IoT Greengrass (deploy + OTA + telemetry).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Deploying models with SageMaker Edge Manager and Greengrass",
+          "url": "https://docs.aws.amazon.com/greengrass/v2/developerguide/ml-tutorials.html"
+        }
+      ],
+      "correctMulti": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "ml015",
+      "scenario": "A SageMaker production endpoint serves a fraud model. The team needs to roll out a new model version. They want (1) a brief shadow phase where the new variant receives mirrored traffic but its responses are NOT returned to clients, then (2) progressive shift of live traffic 10% \u2192 50% \u2192 100%, with automatic rollback if CloudWatch error rate alarms fire.",
+      "question": "Select the TWO Deployment Guardrails capabilities for SageMaker endpoint rollouts.",
+      "choices": [
+        "Blue/green deployment with linear or canary traffic shifting \u2014 progressively move traffic 10% \u2192 50% \u2192 100% with CloudWatch alarm-based auto-rollback if errors increase",
+        "SageMaker Pipelines with conditional steps \u2014 the pipeline shifts traffic in steps based on a manual approval",
+        "Shadow testing \u2014 mirrored traffic to the new variant where responses are NOT returned to clients, allowing validation of new variant's behavior before traffic shift",
+        "AWS CodeDeploy Lambda blue/green hooks \u2014 CodeDeploy handles traffic shifting and CloudWatch alarms for SageMaker endpoint rollouts",
+        "SageMaker Inference Recommender \u2014 Inference Recommender benchmarks model variants and auto-promotes the highest-scoring variant"
+      ],
+      "explanation": "(C) Shadow testing mirrors traffic to validate new variant without client impact. (A) Blue/green with linear/canary traffic shifting + alarm-based rollback is the controlled rollout. Both are first-class Deployment Guardrails features. Wrong: (D) Inference Recommender is for benchmarking instance types. (E) CodeDeploy doesn't natively orchestrate SageMaker variants. (B) Pipelines is for ML training/build.",
+      "pattern": "SageMaker safe rollout = Deployment Guardrails shadow testing + blue/green canary.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Deployment Guardrails",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/deployment-guardrails.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        2
+      ]
+    },
+    {
+      "id": "ml016",
+      "scenario": "A team needs to run an offline data labeling effort: 200,000 images need bounding-box annotations from a workforce. They want a managed workflow that can route to either an internal team of employees or to a public crowd workforce, and produce labeled data ready for SageMaker training.",
+      "question": "Which service is appropriate?",
+      "choices": [
+        "Amazon SageMaker Ground Truth \u2014 managed labeling with built-in task templates (bounding box, classification, etc.), routing to private workforce, vendor workforce, or Amazon Mechanical Turk; outputs labeled manifests in SageMaker training format.",
+        "Amazon Augmented AI (A2I) \u2014 A2I is the managed labeling workflow service that routes images for bounding-box labeling.",
+        "AWS Step Functions with custom Activity workers \u2014 workers poll for tasks and submit annotations; the team builds the labeling UI as a web app.",
+        "Amazon Mechanical Turk directly via the MTurk API \u2014 submit HITs with bounding-box templates and aggregate the results."
+      ],
+      "correct": 0,
+      "explanation": "Ground Truth is the AWS managed labeling service for ML \u2014 supports private/vendor/MTurk workforces, has bounding-box and other built-in templates, outputs SageMaker-ready manifests. Option B \u2014 A2I is the *human-in-the-loop review* service for AI predictions, not bulk dataset labeling. Option D is build-it-yourself. Option A works but is not 'managed' \u2014 you handle template, quality, aggregation, and SageMaker manifest conversion yourself.",
+      "pattern": "Managed bulk dataset labeling = SageMaker Ground Truth.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon SageMaker Ground Truth",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/sms.html"
+        }
+      ]
+    },
+    {
+      "id": "ml017",
+      "scenario": "A team wants to run hyperparameter tuning at scale. The goal is to find the best hyperparameter combination across 8 dimensions in a budget of about 200 training runs, with each run taking 90 minutes on a p3 instance. The team wants the tuning service to learn from completed runs and propose better next runs (rather than fixed grid search).",
+      "question": "Which SageMaker capability fits?",
+      "choices": [
+        "Amazon SageMaker Experiments with random search loops \u2014 launch trials, log metrics, and select best.",
+        "SageMaker Automatic Model Tuning with Grid search \u2014 runs every combination across the 8 dimensions for completeness.",
+        "SageMaker Autopilot \u2014 Autopilot fully automates model selection and hyperparameter tuning; submit the dataset and Autopilot returns the best model.",
+        "SageMaker Automatic Model Tuning with Bayesian search strategy \u2014 uses results of completed jobs to inform next hyperparameter choices and converges to better configurations faster than random/grid search."
+      ],
+      "correct": 3,
+      "explanation": "SageMaker Automatic Model Tuning supports Bayesian (and Hyperband) search strategies that learn from completed trials to propose next hyperparameters \u2014 exactly the requirement. Option B's grid search across 8 dimensions explodes combinatorially and ignores 'learn from completed runs'. Option C \u2014 Autopilot is for end-to-end AutoML on tabular data (picks the algorithm, not tunes a specific user-defined model). Option A \u2014 Experiments tracks metrics; doesn't choose hyperparameters intelligently.",
+      "pattern": "Bayesian hyperparameter tuning = SageMaker Automatic Model Tuning.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Automatic model tuning",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/automatic-model-tuning.html"
+        }
+      ]
+    },
+    {
+      "id": "ml018",
+      "scenario": "A team must transcribe call-center audio in 8 languages with speaker diarization (separating speakers in the transcript) and channel identification (separating left/right channels of the call recording).",
+      "question": "Which service and feature configuration handles this?",
+      "choices": [
+        "Amazon Transcribe Medical for the medical-specific channel splitting; for non-medical, use Amazon Polly to synthesize and back-process.",
+        "Amazon Transcribe with ShowSpeakerLabels enabled (diarization), ChannelIdentification enabled (multi-channel), and LanguageIdentification or per-job LanguageCode.",
+        "Amazon Comprehend with the Custom Classification feature trained to recognize speakers from text excerpts.",
+        "Amazon Lex bots configured with multiple intents \u2014 each speaker maps to an intent with separate channel slots."
+      ],
+      "correct": 1,
+      "explanation": "Transcribe natively supports speaker diarization (ShowSpeakerLabels), channel identification (ChannelIdentification), and 8+ languages directly. Option A confuses the medical variant of Transcribe (different vocabulary; not a channel feature) and misuses Polly which is text-to-speech, the inverse direction. Option C \u2014 Comprehend is for text analysis; speakers from audio is outside its scope. Option D \u2014 Lex is for chatbot dialog management.",
+      "pattern": "Multi-language transcription with diarization + channels = Amazon Transcribe with ShowSpeakerLabels + ChannelIdentification.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Identify speakers and channels in Amazon Transcribe",
+          "url": "https://docs.aws.amazon.com/transcribe/latest/dg/diarization.html"
+        }
+      ]
+    },
+    {
+      "id": "ml019",
+      "scenario": "A team needs a workflow where a SageMaker model classifies documents and, when the model's confidence is below a threshold, the document is sent to a human reviewer who corrects the classification; reviewer corrections are then captured for retraining.",
+      "question": "Select the TWO services that compose this workflow.",
+      "choices": [
+        "AWS Step Functions Activity Tasks with manual approval steps for low-confidence predictions.",
+        "Amazon SageMaker Ground Truth real-time labeling \u2014 Ground Truth supports inference-time human review with reviewer routing.",
+        "Amazon Augmented AI (A2I) for the human review workflow with confidence-threshold-based routing and reviewer UI.",
+        "Amazon Mechanical Turk for the reviewer workforce, accessed via A2I or directly.",
+        "Amazon Comprehend Custom Classifier \u2014 Comprehend has a built-in human review feature that escalates low-confidence predictions automatically."
+      ],
+      "correctMulti": [
+        2,
+        3
+      ],
+      "explanation": "(C) A2I is the managed human-review-of-AI-predictions service: confidence-threshold-based routing, built-in review UI templates, integrates with SageMaker, Textract, and custom workflows. (D) MTurk is one of the workforce options for A2I (alongside private and vendor workforces). Wrong: (E) Comprehend custom classifier doesn't have a built-in human-review feature; you'd integrate it with A2I separately. (B) Ground Truth is for *bulk dataset labeling*, not inference-time review. (A) Step Functions Activity Tasks can do manual approvals but are a build-it-yourself path that duplicates A2I.",
+      "pattern": "AI prediction + human-in-the-loop review on low confidence = A2I + workforce (MTurk / private / vendor).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Augmented AI",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/a2i-use-augmented-ai-a2i-human-review-loops.html"
+        }
+      ]
+    },
+    {
+      "id": "ml020",
+      "scenario": "An engineering team must orchestrate the full ML lifecycle: data preparation \u2192 training \u2192 evaluation \u2192 conditional model registration \u2192 manual approval \u2192 deployment. Steps need to run reproducibly on a schedule, with parameter passing between steps, conditional branches, and manual approval gates. Multiple data scientists submit pipelines.",
+      "question": "Which orchestration is the best fit?",
+      "choices": [
+        "AWS Glue Workflows with Glue jobs invoking SageMaker via boto3 calls embedded in the Glue job scripts. Glue Workflows orchestrate the Glue jobs which in turn call SageMaker for the ML steps, providing a single-control-plane orchestration that covers both the data prep (native Glue) and the ML lifecycle (boto3-driven SageMaker)",
+        "AWS Step Functions Standard workflow with custom Lambda steps wrapping each SageMaker API call. Each Lambda submits a SageMaker job and the Step Functions state machine waits for completion via .waitForTaskToken or polling, with conditional branching and the manual approval gates implemented as standard Step Functions states",
+        "SageMaker Pipelines is purpose-built for ML lifecycle: native step types (Processing/Training/Evaluation/Condition/RegisterModel), Model Registry approval workflows, parameter passing as primitives, runs on schedule via EventBridge",
+        "Apache Airflow on Amazon MWAA with SageMaker operators from the airflow-providers-amazon package. Airflow's DAG-based orchestration model fits the ML lifecycle well, with native SageMaker operators for ProcessingOperator, TrainingOperator, ModelOperator, and EndpointOperator covering the standard ML steps"
+      ],
+      "correct": 2,
+      "explanation": "SageMaker Pipelines is purpose-built for ML lifecycle: native step types (ProcessingStep, TrainingStep, EvaluationStep, ConditionStep, RegisterModelStep, etc.), native integration with the SageMaker Model Registry for approval workflows, parameter passing as built-in primitives. Option B's Step Functions with Lambda wrappers is generic-orchestration missing ML-specific integrations. Option D's MWAA is workable but adds an Airflow cluster to manage. Option A's Glue Workflows is for ETL orchestration, not ML lifecycle.",
+      "pattern": "ML lifecycle orchestration on AWS = SageMaker Pipelines + Model Registry.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon SageMaker Pipelines",
+          "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/pipelines.html"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Centralized Security Posture",
+    "id": "security-posture",
+    "difficulty": "expert",
+    "description": "Security Hub, GuardDuty, Macie, Detective, Inspector, Config aggregator. Multi-account threat detection and posture management."
+  },
+  "questions": [
+    {
+      "id": "secp001",
+      "scenario": "A security team is debating between AWS Security Hub and Amazon GuardDuty. They believe these are competing services. Both are enabled in the audit account.",
+      "question": "What is the CORRECT relationship between Security Hub and GuardDuty?",
+      "choices": [
+        "GuardDuty and Security Hub provide overlapping threat detection; AWS recommends running only one to avoid duplicate findings and double charges. The two services were originally distinct but have converged so that running both is redundant for most use cases, and the AWS pricing model now penalizes the duplication",
+        "Security Hub is a successor to GuardDuty \u2014 once Security Hub is enabled, GuardDuty becomes redundant and can be disabled to save cost. Security Hub's threat-detection module incorporates all GuardDuty's anomaly-detection capabilities plus additional sources, making the standalone GuardDuty service unnecessary",
+        "GuardDuty is a threat-detection service that PRODUCES findings (anomalies, malicious IPs, exfil patterns); Security Hub AGGREGATES findings from GuardDuty plus other sources (Inspector, Macie, IAM Access Analyzer, partner products) into a single normalized view (ASFF) and runs compliance checks",
+        "Security Hub provides real-time threat detection; GuardDuty provides retrospective compliance reporting; they serve different time horizons and complement each other in a defense-in-depth strategy. Security Hub fires immediate alerts while GuardDuty provides the historical analysis for post-incident review and audit"
+      ],
+      "correct": 2,
+      "explanation": "GuardDuty and Security Hub are COMPLEMENTARY:\n\u2022 GuardDuty: threat-detection ENGINE. Continuously analyzes VPC Flow Logs, DNS logs, CloudTrail, S3 data events, EKS audit logs, RDS login events, Lambda logs, etc. Emits findings for malicious IPs, anomalous API calls, crypto-mining, exfiltration, etc.\n\u2022 Security Hub: aggregation + posture HUB. Ingests findings from GuardDuty, Inspector, Macie, IAM Access Analyzer, AWS Config, plus 50+ partners (Splunk, CrowdStrike, etc.) in the AWS Security Finding Format (ASFF). Runs security standards (CIS, AWS Foundational Security Best Practices, PCI DSS, NIST) as compliance checks. Provides a unified score and dashboard.\n\nBoth needed: GuardDuty produces, Security Hub aggregates and contextualizes.",
+      "pattern": "AWS security service stack: GuardDuty (threat detection), Inspector (vulnerability assessment EC2/Lambda/ECR), Macie (PII discovery in S3), IAM Access Analyzer (resource-policy unintended access), Detective (investigation timeline), Config (compliance state), Audit Manager (audit evidence), Security Hub (aggregator + standards + scoring), Security Lake (raw OCSF data lake). Layer them.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "What is AWS Security Hub",
+          "url": "https://docs.aws.amazon.com/securityhub/latest/userguide/what-is-securityhub.html"
+        }
+      ]
+    },
+    {
+      "id": "secp002",
+      "scenario": "An organization's security team wants Security Hub centralized across 200 accounts. They want findings from all accounts visible in the audit account, with new accounts auto-enrolled.",
+      "question": "Select the TWO actions REQUIRED to achieve organization-wide Security Hub.",
+      "choices": [
+        "Enable cross-account roles in every member account allowing the audit account to periodically poll Security Hub findings via the API",
+        "Configure CloudFormation StackSets to enable Security Hub in every account; aggregation happens automatically because Security Hub is a global service",
+        "Enable Security Hub in the management account and use AWS Resource Access Manager (RAM) to share findings with the audit account",
+        "From the delegated admin account, configure Security Hub to auto-enable for all current organization accounts and new accounts joining the organization, in the desired regions",
+        "From the Organizations management account, designate the audit account as Security Hub delegated administrator"
+      ],
+      "correctMulti": [
+        3,
+        4
+      ],
+      "explanation": "Org-wide Security Hub setup: (1) Management account designates a delegated admin (best practice: dedicated audit/security-tooling account, never management). (2) From the delegated admin, configure organization auto-enable: which regions, whether to auto-enable for current accounts, and whether to auto-enable for new joining accounts. After this, findings flow to the delegated admin's Security Hub view automatically.\n\nC is wrong: RAM is for resource sharing, not Security Hub findings. D: Security Hub is REGIONAL (not global); StackSets work but the dedicated delegated-admin pattern is the recommended path. E describes a manual polling kludge, not the supported integration.",
+      "pattern": "Centralized security tooling pattern (uniform across services): designate delegated admin (audit account); enable for organization with auto-enable for new accounts. Same recipe for Security Hub, GuardDuty, Macie, Detective, Inspector, IAM Access Analyzer, Config, Audit Manager, AWS Backup. Findings aggregate in delegated admin; routing via EventBridge to SNS/PagerDuty/SOAR for response.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Designating a Security Hub delegated administrator",
+          "url": "https://docs.aws.amazon.com/securityhub/latest/userguide/designate-orgs-admin-account.html"
+        }
+      ]
+    },
+    {
+      "id": "secp003",
+      "scenario": "A team is reviewing GuardDuty findings and notices an unusual category: 'CryptoCurrency:EC2/BitcoinTool.B!DNS'. They want to understand what data source produced this finding.",
+      "question": "Select the TWO GuardDuty data sources analyzed by default (no per-resource configuration).",
+      "choices": [
+        "VPC Traffic Mirroring captures \u2014 GuardDuty analyzes mirrored packet captures from every ENI by default to detect L7 anomalies",
+        "VPC DNS resolver logs \u2014 analyzed by GuardDuty's DNS detection engine for queries to known-malicious domains; covers DNS queries from EC2 instances using the default VPC resolver",
+        "EKS audit logs \u2014 GuardDuty automatically ingests EKS API server audit logs for every cluster in the account by default",
+        "S3 CloudTrail data events \u2014 GuardDuty processes object-level data events for every bucket by default, covering S3 PutObject and GetObject patterns",
+        "VPC Flow Logs \u2014 analyzed by GuardDuty's network anomaly detection for suspicious outbound connections, port scans, and data exfiltration patterns"
+      ],
+      "explanation": "(E) VPC Flow Logs are analyzed by GuardDuty automatically without per-VPC enablement. (B) DNS resolver logs are also automatic. Wrong: (D) S3 Protection is opt-in, not on by default. (C) EKS Protection is opt-in. (A) VPC Traffic Mirroring isn't a GuardDuty data source.",
+      "pattern": "GuardDuty default sources = VPC Flow Logs + DNS resolver logs (CloudTrail also default).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "GuardDuty foundational data sources",
+          "url": "https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_data-sources.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "secp004",
+      "scenario": "A company subject to GDPR needs to discover and inventory all S3 buckets across 100 accounts that contain PII. They need ongoing monitoring (not a one-time scan) and findings aggregated centrally.",
+      "question": "Which AWS service is PURPOSE-BUILT for this?",
+      "choices": [
+        "Amazon Comprehend with the entity detection feature \u2014 Comprehend scans S3 objects for PII entities and emits findings; org-wide aggregation via Comprehend's organization integration",
+        "AWS Config rules s3-bucket-pii-prohibited and s3-bucket-pii-detected \u2014 Config rules scan bucket contents and flag any objects containing PII",
+        "AWS Glue Data Quality with the PII rule set \u2014 DQ scans S3 data sources for PII and produces findings tagged with the affected columns and severity",
+        "Amazon Macie \u2014 managed PII/PHI/sensitive-data discovery for S3; uses ML and pattern matching to find PII (names, addresses, credit cards, SSNs, regional formats); supports custom data identifiers; scheduled or one-time jobs; org-wide via delegated admin; findings into Security Hub"
+      ],
+      "correct": 3,
+      "explanation": "Amazon Macie is the purpose-built service for S3 sensitive-data discovery: (1) Automated scanning with ML + managed data identifiers (50+ for PII categories: SSN, credit cards, addresses, phone numbers, license keys, etc., with regional variants). (2) Custom data identifiers via regex/keywords. (3) Scheduled OR one-time discovery jobs. (4) Sample-based scanning to keep cost manageable. (5) Org-wide via delegated admin. (6) Findings flow to Security Hub. (7) Continuous evaluation of bucket security posture (public access, encryption, replication policies).\n\nB: Comprehend can extract PII entities from text but isn't the S3-scanning operational tool. C: Glue Data Quality is for data quality rules, not PII discovery. D is fabricated rules.",
+      "pattern": "Sensitive data lifecycle: Macie (S3 discovery + classification), Comprehend PII (text extraction in apps), Bedrock Guardrails (PII redaction in LLM I/O), Lake Formation column-level masking, KMS encryption, S3 Block Public Access, S3 Object Lock + Versioning, Audit Manager evidence. Combine for end-to-end PII handling.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Macie sensitive data discovery",
+          "url": "https://docs.aws.amazon.com/macie/latest/user/discovery-jobs.html"
+        }
+      ]
+    },
+    {
+      "id": "secp005",
+      "scenario": "A SOC analyst gets a GuardDuty finding indicating an EC2 instance is communicating with a known-malicious IP. They want to investigate: which other instances communicated with that IP, what API calls came from this instance, what users accessed it, and a timeline of related events.",
+      "question": "Which AWS service is PURPOSE-BUILT for this kind of investigation?",
+      "choices": [
+        "Amazon Detective \u2014 graph-based security investigation service that ingests CloudTrail logs, VPC Flow Logs, GuardDuty findings, and EKS audit logs to build a behavior model and provides timeline-based visualizations of related entities (IPs, users, instances) for incident investigation",
+        "AWS CloudTrail Lake with the security-investigation conformance pack \u2014 Lake's pre-built queries reconstruct attack timelines and entity relationships",
+        "AWS X-Ray with the security-trace feature \u2014 X-Ray's distributed tracing extends to security events, providing timeline views of API calls and lateral movement",
+        "Amazon CloudWatch Logs Insights with Contributor Insights enabled on the relevant log groups \u2014 Insights produces a time-series view of the attacker's activity across accounts"
+      ],
+      "correct": 0,
+      "explanation": "Amazon Detective is the AWS-managed security-investigation service. It continuously ingests CloudTrail (management + S3 data events), VPC Flow Logs, GuardDuty findings, and EKS audit logs from all accounts in your organization (when configured at org level with delegated admin). It builds a behavior graph and provides analyst-friendly visualizations: 'What's normal for this user/instance/IP?', 'Who else talked to this IP?', 'Timeline of activity around this finding'. Integrates with GuardDuty (one click 'Investigate in Detective' from a finding).\n\nB is fabricated. C: CloudTrail Lake is a SQL query layer over CloudTrail data; useful but more manual than Detective. D: CloudWatch Insights is for log analysis but not the entity-graph behavior modeling Detective provides.",
+      "pattern": "Investigation workflow: GuardDuty produces finding \u2192 Security Hub aggregates \u2192 analyst clicks 'Investigate in Detective' \u2192 Detective shows timeline + related entities + behavior delta \u2192 analyst confirms scope, identifies blast radius \u2192 response (isolate via Security Group changes, rotate credentials, evict access keys via IAM, notify via SNS/PagerDuty). Detective ingests up to 1 year of history.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "What is Amazon Detective",
+          "url": "https://docs.aws.amazon.com/detective/latest/userguide/detective-investigation-about.html"
+        }
+      ]
+    },
+    {
+      "id": "secp006",
+      "scenario": "An organization needs continuous vulnerability scanning of: (a) EC2 instance OS and applications, (b) ECR container images at push time and continuously thereafter, (c) Lambda function code and dependencies. They want findings centralized.",
+      "question": "Which AWS service covers ALL of these scanning targets?",
+      "choices": [
+        "AWS Systems Manager Patch Compliance scanning combined with ECR image scanning and Lambda code reviews \u2014 three separate services unified via the Systems Manager console",
+        "AWS Trusted Advisor with the security-scanning expanded checks \u2014 Trusted Advisor scans EC2, ECR, and Lambda for known vulnerabilities and emits findings to Security Hub",
+        "Amazon GuardDuty Malware Protection \u2014 extends GuardDuty to scan EC2 disks, ECR images, and Lambda packages for malware and CVEs continuously",
+        "Amazon Inspector \u2014 continuous vulnerability scanning for EC2 (network reachability + CVE scanning via SSM agent), ECR images (scan-on-push + continuous re-scan as new CVEs publish), and Lambda functions (code + layers + dependencies); findings flow to Security Hub; org-wide via delegated admin"
+      ],
+      "correct": 3,
+      "explanation": "Amazon Inspector V2 (the current generation, replaced original Inspector) provides continuous vulnerability scanning across:\n\u2022 EC2: agentless (via Systems Manager Agent) \u2014 OS packages, application dependencies, network reachability\n\u2022 ECR: scan-on-push and continuous monitoring; surfaces new CVEs as they're published in the security databases\n\u2022 Lambda: function code + layers + dependencies (e.g., Python pip packages, Node modules)\n\nFindings normalize to ASFF and flow to Security Hub. Org-wide enablement via delegated administrator. Severity scored using CVSS + EPSS (exploit prediction). Integrates with Software Bill of Materials (SBOM) export.\n\nB and C describe fabricated capabilities. D fragments into pieces but Inspector unifies them.",
+      "pattern": "Vulnerability management stack: Inspector (CVE scanning EC2/ECR/Lambda), GuardDuty Malware Protection (malware detection in EC2 EBS, ECR, Lambda, S3), Patch Manager (apply patches via SSM), ECR image signing (Notary v2 / cosign), CodeGuru Reviewer (code-level findings). Track via Security Hub. Set SLAs on critical findings; auto-remediate via Patch Manager and ECR scan policies.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Inspector overview",
+          "url": "https://docs.aws.amazon.com/inspector/latest/user/what-is-inspector.html"
+        }
+      ]
+    },
+    {
+      "id": "secp007",
+      "scenario": "A team wants to convert GuardDuty/Security Hub findings into automated response actions. Specifically: (a) when GuardDuty finds a compromised EC2 instance, automatically isolate it in a quarantine security group; (b) when an IAM access key is in a finding, automatically disable it.",
+      "question": "Select the TWO components of the AWS-recommended automated security response pattern.",
+      "choices": [
+        "AWS Systems Manager Automation runbooks (or Lambda functions) invoked as the EventBridge target \u2014 runbooks perform deterministic response (modify security group, disable access key, isolate instance)",
+        "AWS Config Auto-Remediation triggered by Config rule findings \u2014 Config remediation handles the response without EventBridge or Lambda",
+        "EventBridge rules matching Security Hub or GuardDuty finding patterns \u2014 filter on severity, finding type, or resource type to trigger response only on high-priority findings",
+        "AWS Lambda subscribed to a CloudTrail event filter that pattern-matches on suspicious API calls and immediately responds \u2014 Lambda is the canonical detection-and-response pattern",
+        "AWS Step Functions waiting for human approval before any automated response \u2014 every response requires explicit operator approval via Step Functions Wait for Callback"
+      ],
+      "explanation": "(C) EventBridge rules filter findings to the right ones. (A) SSM Automation runbooks (or Lambda) execute the response actions. Together they form the standard finding \u2192 action pipeline. Wrong: (D) Lambda directly subscribed to CloudTrail is build-it-yourself and bypasses Security Hub's finding normalization. (E) Step Functions for human-approval-gated response is a different pattern (slower, not automated). (B) Config Auto-Remediation handles compliance findings, not security findings broadly.",
+      "pattern": "Automated security response = EventBridge filters + SSM Automation/Lambda actions.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Automated response with EventBridge",
+          "url": "https://docs.aws.amazon.com/securityhub/latest/userguide/securityhub-cwe-integration.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        2
+      ]
+    },
+    {
+      "id": "secp008",
+      "scenario": "A company wants centralized logging of security-relevant events across their organization in OCSF format for use with their SIEM. They want CloudTrail, VPC Flow Logs, Route 53 Resolver query logs, EKS audit logs, and partner-product findings unified.",
+      "question": "Which AWS service is PURPOSE-BUILT for this?",
+      "choices": [
+        "AWS Security Lake \u2014 purpose-built security data lake; centralizes logs (CloudTrail, VPC Flow, Route 53 Resolver, EKS audit, Security Hub findings, plus 50+ partners) into a single S3 bucket in OCSF format with Apache Iceberg tables; queryable from Athena, OpenSearch, Splunk, and other SIEMs",
+        "Amazon OpenSearch Service with the security-analytics plugin \u2014 OpenSearch ingests these log sources directly via Kinesis Firehose and provides a managed SIEM with pre-built detector rules",
+        "AWS Security Hub with the data-lake export feature \u2014 Security Hub stores aggregated findings in a queryable lake and adds CloudTrail/VPC Flow ingestion as add-on integrations",
+        "AWS Lake Formation security-template \u2014 pre-built data lake template for security data with auto-generated schemas in OCSF format"
+      ],
+      "correct": 0,
+      "explanation": "AWS Security Lake (GA 2023) is the purpose-built service: (1) Centralizes security logs from AWS services (CloudTrail mgmt + S3 data, VPC Flow, Route 53 Resolver query logs, EKS audit logs, Security Hub findings) and 50+ partners. (2) Stores in S3 with Apache Iceberg tables. (3) Normalizes to OCSF (Open Cybersecurity Schema Framework) \u2014 vendor-neutral standard. (4) Supports cross-account/cross-region aggregation with delegated admin. (5) Subscribers (SIEM tools, Athena, OpenSearch) consume the data via standard interfaces.\n\nB: Security Hub aggregates findings (not raw logs at scale). C: OpenSearch is a destination/consumer of Security Lake, not the lake itself. D is fabricated.",
+      "pattern": "SIEM/SOC architecture on AWS: Security Lake (raw security data, OCSF) \u2190 log sources (CloudTrail, VPC Flow, etc.) \u2190 Security Hub (findings) \u2192 consumers (Athena queries, OpenSearch dashboards, Splunk/Datadog SIEM, custom Lambda detectors). Security Lake handles the heavy lifting of aggregation and normalization that customers used to build manually with Kinesis Firehose pipelines.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "What is Amazon Security Lake",
+          "url": "https://docs.aws.amazon.com/security-lake/latest/userguide/what-is-security-lake.html"
+        }
+      ]
+    },
+    {
+      "id": "secp009",
+      "scenario": "An organization has Security Hub running. The CISO wants to track posture against multiple compliance frameworks (CIS AWS Foundations, AWS Foundational Security Best Practices, PCI DSS, NIST) with a unified score.",
+      "question": "Which Security Hub feature SUPPORTS this?",
+      "choices": [
+        "Security Hub security standards \u2014 pre-built sets of automated controls that check resource configurations against framework requirements (CIS, AWS FSBP, PCI DSS, NIST 800-53, NIST CSF, etc.); each control has Pass/Fail per resource; aggregated into a per-standard score",
+        "Security Hub conformance packs \u2014 packs of compliance rules deployed across the organization; each pack maps to a regulatory framework and produces a unified score",
+        "Security Hub assessments \u2014 assessment templates run on a schedule against organizational accounts and produce a framework-by-framework compliance score in the Hub dashboard",
+        "AWS Audit Manager integration with Security Hub \u2014 Audit Manager performs the framework checks and surfaces results in the Security Hub dashboard as a unified score"
+      ],
+      "correct": 0,
+      "explanation": "Security Hub SECURITY STANDARDS are sets of automated CONTROLS (config checks, mostly Config rules under the hood) mapped to compliance frameworks. Available standards include: AWS Foundational Security Best Practices, CIS AWS Foundations Benchmark v1.2/v1.4/v3.0/v4.0, PCI DSS v3.2.1/v4.0.1, NIST 800-53 Rev 5, NIST CSF v1.1. Each control checks Pass/Fail per resource; Security Hub computes a security score per standard.\n\nB conflates: 'conformance packs' is an AWS Config term, not Security Hub. C: 'assessments' was an Inspector v1 term. D: Audit Manager is separate (evidence collection for audits) and integrates with Security Hub as an evidence source, not as the framework-scoring engine.",
+      "pattern": "Compliance scoring stack: Security Hub standards (pass/fail controls), Config conformance packs (deeper rule sets), Audit Manager (evidence collection for audits \u2192 exports), Artifact (download AWS-side attestations: SOC, ISO). Customer responsibility: configure resources to pass; AWS responsibility: maintain the underlying infrastructure compliance.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Security Hub security standards",
+          "url": "https://docs.aws.amazon.com/securityhub/latest/userguide/standards-reference.html"
+        }
+      ]
+    },
+    {
+      "id": "secp010",
+      "scenario": "A team wants IAM Access Analyzer to find resources (S3 buckets, IAM roles, KMS keys, Lambda functions, SQS queues, Secrets Manager secrets) that are accessible from outside their organization or AWS account. They want this org-wide.",
+      "question": "Select the TWO IAM Access Analyzer configurations that surface cross-org resource exposure org-wide.",
+      "choices": [
+        "Configure unused-access analyzer org-wide \u2014 unused-access analyzer reports cross-org exposure as part of its access-pattern analysis",
+        "Aggregate Access Analyzer findings via Security Hub \u2014 Security Hub centralizes findings across regions and accounts for org-wide visibility",
+        "Configure an external-access analyzer with the Organization as the zone of trust (rather than just the account) \u2014 resources granting access to principals outside the org are flagged as findings",
+        "Deploy the analyzer in each region where org accounts have resources \u2014 Access Analyzer is regional and findings only cover resources in regions where the analyzer is enabled",
+        "Use AWS Config aggregator with the Access Analyzer extension to consolidate findings into a single dashboard"
+      ],
+      "explanation": "(C) Org-as-zone-of-trust is the configuration that flags external-org access. (D) Per-region deployment is required because Access Analyzer is regional \u2014 without it, some regions have no coverage. Wrong: (A) Unused-access analyzer is for unused-permissions detection, not cross-org exposure. (B) Security Hub does aggregate but is the destination, not the analyzer config. (E) Config aggregator doesn't have an Access Analyzer extension.",
+      "pattern": "Cross-org exposure detection = external-access analyzer (org zone of trust) + per-region deployment.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "IAM Access Analyzer findings",
+          "url": "https://docs.aws.amazon.com/IAM/latest/UserGuide/what-is-access-analyzer.html"
+        }
+      ],
+      "correctMulti": [
+        2,
+        3
+      ]
+    },
+    {
+      "id": "secp011",
+      "scenario": "A security team is reviewing AWS Config setup. They see Config recorder + Config aggregator + Config rules + conformance packs and aren't sure how these compose for compliance reporting.",
+      "question": "Select the TWO statements that correctly describe the AWS Config architecture.",
+      "choices": [
+        "Config aggregators perform real-time evaluation of rules and remediate non-compliance automatically across the organization without per-account rule deployment",
+        "The Config RECORDER captures resource configurations and changes, storing them in S3 as snapshots and history; recorders run per-account-per-region and must be enabled in each region where you want resource tracking",
+        "Config recorders automatically aggregate across accounts and regions when AWS Organizations is enabled; no additional aggregator configuration is needed",
+        "Config RULES (managed or custom) evaluate resource configurations against desired state and produce compliance results (COMPLIANT / NON_COMPLIANT / NOT_APPLICABLE); rules can have automatic remediation actions defined",
+        "Conformance packs are deployed to the management account and scan all member accounts via the Config aggregator's read-only access"
+      ],
+      "correctMulti": [
+        1,
+        3
+      ],
+      "explanation": "Config architecture pieces:\n\u2022 RECORDER: per-account-per-region; captures resource configurations (config items) and changes; stores in S3.\n\u2022 RULES: evaluate resources; managed (AWS-published) or custom (Lambda or Guard DSL); produce compliance results; can attach remediation actions (SSM Automation documents).\n\u2022 CONFORMANCE PACKS: collections of rules + remediations as a single deployable unit; can be deployed organization-wide.\n\u2022 AGGREGATOR: read-only multi-account/multi-region view of compliance state; for cross-account dashboards and queries.\n\nC is wrong: recorders don't auto-aggregate; you configure aggregators separately. D wrong: aggregators are READ-ONLY; rules are deployed per-account (often via conformance packs or StackSets). E wrong: conformance packs are deployed TO each account (manually or via Org integration), not just the management account.",
+      "pattern": "Config deployment pattern: enable recorder in every account every region (Control Tower does this automatically); deploy conformance packs org-wide via Config Organizations integration; aggregate compliance state in a delegated-admin account via Config Aggregator; query aggregator for dashboards; auto-remediate via SSM Automation; export findings to Security Hub.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Config concepts",
+          "url": "https://docs.aws.amazon.com/config/latest/developerguide/concepts.html"
+        }
+      ]
+    },
+    {
+      "id": "secp012",
+      "scenario": "A team wants to use AWS Config to detect when a security group is modified to allow inbound 0.0.0.0/0 on port 22 (SSH from internet). They want both detection and automatic remediation.",
+      "question": "Which mechanism IMPLEMENTS detection + remediation?",
+      "choices": [
+        "Use AWS WAF with the SSH-protection managed rule group \u2014 WAF inspects EC2 security group changes and blocks any modification adding 0.0.0.0/0 on port 22 in real time",
+        "Amazon GuardDuty's UnauthorizedAccess:EC2 finding category fires on unrestricted-SSH security group configurations and auto-remediates via the GuardDuty managed remediation library",
+        "Enable the AWS managed Config rule restricted-ssh (or restricted-common-ports) which detects security groups allowing unrestricted SSH; attach an SSM Automation remediation document (AWS-DisableUnrestrictedSGPort or custom) to the rule; Config evaluates on changes and triggers remediation automatically",
+        "VPC Flow Logs with CloudWatch Contributor Insights detects SSH connections from 0.0.0.0/0 sources; CloudWatch Anomaly Detection auto-revises the security group when this pattern is seen"
+      ],
+      "correct": 2,
+      "explanation": "Config rule + SSM remediation pattern:\n1. Config rule (managed: restricted-ssh, restricted-common-ports, vpc-sg-open-only-to-authorized-ports, vpc-sg-restricted-common-ports) evaluates security groups.\n2. NON_COMPLIANT resources can have a remediation action attached: an SSM Automation document that performs the fix (e.g., revoke the offending rule).\n3. Config triggers remediation automatically (or after manual approval, configurable).\n4. Common SSM remediation docs: AWS-DisableUnrestrictedSGPort, custom documents.\n\nB: WAF is for HTTP-layer protection, doesn't inspect security group changes. C: Flow Logs detect traffic but don't auto-modify security groups. D: GuardDuty detects activity, doesn't auto-remediate SG configurations.",
+      "pattern": "Detective + remediative pattern: Config rule detects \u2192 Config remediation (SSM Automation) executes \u2192 CloudWatch event captures the remediation \u2192 Security Hub gets the finding for audit. For preventive, layer SCPs (deny ec2:AuthorizeSecurityGroupIngress with sourceCIDR=0.0.0.0/0 unless specific tag) and security-group rule reviews in CI/CD.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Config remediation",
+          "url": "https://docs.aws.amazon.com/config/latest/developerguide/remediation.html"
+        }
+      ]
+    },
+    {
+      "id": "secp013",
+      "scenario": "A company wants centralized DDoS protection across 50 accounts hosting public-facing CloudFront distributions, ALBs, NLBs, and Elastic IPs. They want consistent WAF rules and Shield Advanced protections, applied centrally.",
+      "question": "Which AWS service centrally manages WAF and Shield across accounts?",
+      "choices": [
+        "AWS Security Hub WAF integration \u2014 Security Hub deploys baseline WAF rules to every account in the organization automatically",
+        "AWS Firewall Manager \u2014 centrally configure and enforce WAF web ACLs, Shield Advanced protections, AWS Network Firewall policies, Route 53 Resolver DNS Firewall rules, and security groups across accounts in the organization; auto-applies to existing and new resources matching the policy scope",
+        "Shield Advanced subscription at the management account \u2014 purchasing Shield Advanced once at the management account auto-protects all accounts in the organization at no additional cost",
+        "AWS WAF Console with the cross-account-share feature \u2014 share WAF web ACLs with other accounts via RAM; each account associates the shared ACLs with its own resources"
+      ],
+      "correct": 1,
+      "explanation": "AWS Firewall Manager is the central security policy management service for: (1) AWS WAF web ACLs (managed and custom rules) attached to ALBs, CloudFront, API Gateway, AppSync, Cognito, Verified Access. (2) AWS Shield Advanced protections for CloudFront, ALB, NLB, Elastic IPs, Route 53, AWS Global Accelerator. (3) AWS Network Firewall policies. (4) Route 53 Resolver DNS Firewall rules. (5) VPC security groups (audit baseline rules). (6) Auto-remediation when resources drift.\n\nFirewall Manager applies policies based on tags, account/OU scope. Auto-applies to NEW resources matching the policy. Requires Organizations + Firewall Manager enabled with delegated admin pattern.\n\nB describes a more manual workflow. C is wrong: Shield Advanced is per-account subscription, but Firewall Manager waives the Shield Advanced fees on additional accounts in the organization. D is wrong: Security Hub doesn't deploy WAF rules.",
+      "pattern": "Edge security stack: CloudFront + Shield Standard (always-on basic DDoS) + Shield Advanced (paid; expanded mitigation, SRT access, cost protection) + WAF (managed rules: AWSManagedRulesCommonRuleSet, KnownBadInputs, BotControl) + Firewall Manager (centralize across org). Layer Network Firewall for VPC-level filtering and DNS Firewall for outbound DNS control.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "What is AWS Firewall Manager",
+          "url": "https://docs.aws.amazon.com/waf/latest/developerguide/fms-chapter.html"
+        }
+      ]
+    },
+    {
+      "id": "secp014",
+      "scenario": "An organization wants every AWS account to have specific Config rules deployed and continuously enforced \u2014 covering encryption, public-access prevention, mandatory tagging, and CloudTrail integrity. They want to update the rule set centrally.",
+      "question": "Which AWS Config feature DEPLOYS rules across the organization?",
+      "choices": [
+        "AWS Config conformance packs deployed via Organizations integration \u2014 packs (collections of rules + parameters + remediation actions) deploy to all accounts in the organization or specific OUs; updates propagate centrally; supports both AWS-managed packs (e.g., Operational-Best-Practices-for-NIST-800-53) and custom packs",
+        "AWS Config aggregator \u2014 aggregator deploys rules to all source accounts as part of its read aggregation; rules are applied automatically when accounts are added to the aggregator. The aggregator's rule-deployment feature means a single rule definition propagates to all source accounts without separate per-account deployment",
+        "AWS Service Catalog products containing Config rule CloudFormation templates that account owners must deploy in each region of each account manually. The Service Catalog product encapsulates the rule definitions, and the per-account deployment ensures local enforcement with the catalog providing the consistency guarantee",
+        "AWS Systems Manager State Manager associations distributing Config rule definitions to every account on a schedule. The State Manager association deploys the rule definitions as part of the configuration management baseline and re-runs them periodically to keep the rule set in sync across all accounts"
+      ],
+      "correct": 0,
+      "explanation": "AWS Config Conformance Packs are the deployable unit for org-wide rule sets:\n\u2022 Bundle: rules (managed and custom) + remediation actions + parameters\n\u2022 Authoring: YAML/JSON template, similar to CloudFormation\n\u2022 Pre-built: dozens of AWS-published packs for compliance frameworks (NIST, PCI DSS, HIPAA, CIS, FedRAMP) and operational best practices\n\u2022 Org-wide deployment: from delegated admin via Config Organizations integration; auto-applies to current and new accounts\n\u2022 Updates propagate centrally \u2014 change the pack, all accounts get the update\n\nB: aggregator is READ-ONLY (compliance-state visibility); doesn't deploy rules. C: SSM State Manager doesn't natively distribute Config rules. D: Service Catalog can host such templates but isn't the auto-deploying mechanism Config + Organizations provides.",
+      "pattern": "Org-wide compliance deployment: Conformance Packs (bundles of Config rules + remediations) deployed via Organizations integration. Choose AWS-managed packs aligned to your frameworks; layer custom packs for organization-specific controls. Pair with Audit Manager for evidence collection; Security Hub for unified posture scoring.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Config conformance packs",
+          "url": "https://docs.aws.amazon.com/config/latest/developerguide/conformance-packs.html"
+        }
+      ]
+    },
+    {
+      "id": "secp015",
+      "scenario": "A SOC analyst is investigating a compromised IAM access key. They need to determine: which AWS resources the key accessed in the last 90 days, from which IPs, and whether the access pattern is anomalous.",
+      "question": "Which COMBINATION of AWS services SUPPORTS this investigation?",
+      "choices": [
+        "Amazon CloudWatch Logs Insights queries over the CloudTrail log group (limited to log retention) plus AWS X-Ray traces for the affected services \u2014 together provide the activity timeline",
+        "AWS Trusted Advisor's IAM access-key analysis report combined with VPC Flow Logs filtered by the source IPs \u2014 together provide the access timeline and IP attribution",
+        "Amazon GuardDuty findings filtered by the access key's principal ID, plus AWS Config history of the IAM user \u2014 together provide both the threat detection and the IAM configuration history",
+        "AWS CloudTrail Lake (SQL queries over historical CloudTrail event data with up to 7-year retention), Amazon Detective (entity behavior graph and anomaly visualization), and IAM Access Analyzer last-accessed information for the access key \u2014 together provide the activity timeline, behavior baseline, and resource-access record"
+      ],
+      "correct": 3,
+      "explanation": "Investigation toolkit:\n\u2022 CloudTrail Lake: SQL-queryable audit data, multi-account multi-region federated queries, retention up to 7-10 years (vs. CloudTrail S3 trails which have separate retention).\n\u2022 Detective: entity-graph visualization, behavior baseline (what's normal for THIS principal), anomaly highlights, timeline view, automatic correlation across accounts.\n\u2022 IAM Access Analyzer last-accessed information: per-key/role data on which services were accessed and when, useful for scoping the blast radius and pruning unused permissions.\n\nB: CloudWatch Logs limited by log group retention, queries less expressive than Lake's SQL; X-Ray is application tracing, not API audit. C: Trusted Advisor's IAM check is for unrotated/unused keys, not investigation. D: GuardDuty is for findings, not detailed forensics; Config tracks resource state, not API activity.",
+      "pattern": "Compromised-credential response: 1) immediately disable/delete the key (IAM), 2) revoke active sessions (aws sts revoke-sessions equivalent through role updates), 3) Detective + CloudTrail Lake for blast-radius analysis, 4) snapshot any affected resources for forensics, 5) check CloudFormation/IaC drift for any malicious changes, 6) rotate any secrets the key may have accessed.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudTrail Lake",
+          "url": "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-lake.html"
+        }
+      ]
+    },
+    {
+      "id": "secp016",
+      "scenario": "An organization needs centralized vulnerability and patching posture across 500 EC2 instances in 100 accounts. They want CVE scanning, patch availability tracking, and the ability to push patches centrally.",
+      "question": "Select the TWO services that COMBINE to deliver this.",
+      "choices": [
+        "Amazon Inspector for continuous CVE scanning and vulnerability assessment \u2014 surfaces detected CVEs per instance with CVSS/EPSS scoring",
+        "AWS Systems Manager Patch Manager for patch baseline definition, scanning patch compliance, and applying patches via Maintenance Windows or on-demand commands",
+        "Amazon GuardDuty Malware Protection scans EC2 instances for both malware and missing patches, then auto-remediates by re-imaging instances",
+        "AWS Config rule managed_instances-patch-compliance combined with Lambda auto-remediation that applies all available patches whenever non-compliance is detected",
+        "AWS Trusted Advisor's patch-compliance check fed into a Step Functions workflow that schedules patch application on detection"
+      ],
+      "correctMulti": [
+        0,
+        1
+      ],
+      "explanation": "Vulnerability + patching split:\n\u2022 INSPECTOR: continuous CVE scanning. Identifies WHAT is vulnerable. Findings include CVE ID, severity, package, suggested fix.\n\u2022 PATCH MANAGER (Systems Manager): patch baselines (which patches are 'approved' for your environment), scan-only or scan+install, Maintenance Windows for scheduled patching, patch groups (tag-based), patch compliance status. Patches WHAT Inspector identifies.\n\nC: Config rules can detect compliance but auto-applying ALL patches without baselines is reckless. D: GuardDuty Malware Protection is for malware, not patching. E: Trusted Advisor's patch insights are limited.",
+      "pattern": "Vulnerability lifecycle: detect (Inspector for CVEs, GuardDuty for active exploitation) \u2192 triage (Security Hub aggregated findings, severity prioritization with CVSS+EPSS) \u2192 remediate (Patch Manager for OS/app patches, AMI rebuild via Image Builder for golden image refresh, ECR for container images, function rebuild for Lambda) \u2192 verify (re-scan, confirm fix). Maintenance Windows orchestrate patching at scale.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Systems Manager Patch Manager",
+          "url": "https://docs.aws.amazon.com/systems-manager/latest/userguide/patch-manager.html"
+        }
+      ]
+    },
+    {
+      "id": "secp017",
+      "scenario": "A team gets a Security Hub finding for an open S3 bucket. They want to suppress similar findings for a specific bucket they've intentionally made public (e.g., a public website hosting bucket) without disabling the underlying control.",
+      "question": "Which Security Hub feature ENABLES suppressing specific findings while keeping the rule active?",
+      "choices": [
+        "Modify the bucket's resource tag to include SecurityHub:Suppress=true and Security Hub will automatically exclude it from finding generation",
+        "Use Security Hub automation rules to update the workflow status of matching findings to SUPPRESSED, OR add the resource to a finding-suppression filter; the underlying control remains active for other resources",
+        "Disable the underlying control globally and replace it with a custom Config rule that includes an exception list \u2014 there is no per-finding suppression in Security Hub",
+        "Move the bucket to a different AWS account where Security Hub is disabled \u2014 Security Hub findings are account-scoped"
+      ],
+      "correct": 1,
+      "explanation": "Security Hub finding management:\n\u2022 AUTOMATION RULES (newer feature): match finding criteria \u2192 update workflow status to SUPPRESSED, change severity, set notes. Rules-engine.\n\u2022 FINDING WORKFLOW STATUS: NEW, NOTIFIED, SUPPRESSED, RESOLVED. Manual or automation-rule-driven.\n\u2022 FILTERS: views can hide suppressed findings.\n\nThis allows targeted exception management without disabling the control globally \u2014 important when the finding is a true positive but accepted risk for a specific resource.\n\nB: disabling the control loses coverage for other resources. C is absurd. D: tag-based suppression is fabricated as described.",
+      "pattern": "Finding triage: investigate \u2192 categorize (true positive, false positive, accepted risk). True positive \u2192 remediate (fix or auto-remediate). False positive \u2192 tune the rule (custom rule replacing managed) or report to AWS. Accepted risk \u2192 suppress with documented rationale (automation rule). Track time-to-resolution as a SOC metric.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Security Hub automation rules",
+          "url": "https://docs.aws.amazon.com/securityhub/latest/userguide/automation-rules.html"
+        }
+      ]
+    },
+    {
+      "id": "secp018",
+      "scenario": "A team is auditing IAM permissions across 100 accounts. They want to find IAM roles that haven't been used in the last 90 days and unused permissions within roles that ARE active. The goal is to right-size to least privilege.",
+      "question": "Which AWS feature supports BOTH unused-roles detection AND unused-permissions detection?",
+      "choices": [
+        "AWS Trusted Advisor's IAM unused-access check covers unused roles; for unused permissions, use AWS CloudTrail Insights anomaly detection on individual IAM actions",
+        "Amazon Inspector IAM scanning \u2014 Inspector scans IAM roles for unused permissions and unused roles as part of its continuous vulnerability assessment workflow",
+        "AWS Config rule iam-role-unused-check combined with the iam-permission-usage Config rule \u2014 Config rules evaluate IAM roles every 24 hours and flag both unused roles and unused permissions",
+        "IAM Access Analyzer unused-access analysis \u2014 identifies unused IAM roles, unused IAM users, unused access keys/passwords, AND unused permissions within active roles (action-level last-accessed analysis); supports organization-wide via delegated administrator"
+      ],
+      "correct": 3,
+      "explanation": "IAM Access Analyzer (unused-access feature) covers:\n\u2022 Unused IAM roles (no recent assumption)\n\u2022 Unused IAM users\n\u2022 Unused access keys and passwords\n\u2022 Unused permissions WITHIN active roles (action-level: which IAM actions in the role policy haven't been called recently)\n\nConfigurable tracking period (e.g., 90 days). Findings include the time-since-last-use and a recommendation. Org-wide via delegated administrator. Distinct from external-access analysis (which finds resources accessible from outside org).\n\nB describes fabricated rules. C: Trusted Advisor's IAM check is more limited. D: Inspector is for CVE/vulnerability scanning, not IAM analysis.",
+      "pattern": "Least-privilege workflow: 1) Access Analyzer policy generation (generate from CloudTrail observed activity), 2) deploy generated policy in dev/staging, 3) Access Analyzer unused-access in production to find further trim opportunities, 4) Access Analyzer policy validation (lint) in CI/CD. Combine with permission boundaries to cap maximum permissions and SCPs for org-wide deny lists.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "IAM Access Analyzer unused access",
+          "url": "https://docs.aws.amazon.com/IAM/latest/UserGuide/what-is-access-analyzer-unused-access.html"
+        }
+      ]
+    },
+    {
+      "id": "secp019",
+      "scenario": "A security team noticed that several findings appear in Security Hub but none of them resulted in alerting the on-call engineer. They want a tiered alerting policy: critical/high \u2192 immediate page (PagerDuty), medium \u2192 ticket (Jira), low/informational \u2192 digest report only.",
+      "question": "Which architecture IMPLEMENTS tiered alerting?",
+      "choices": [
+        "AWS Systems Manager Incident Manager \u2014 Incident Manager monitors Security Hub findings and routes by severity to the configured response plans automatically",
+        "Security Hub Tiered Alerting feature \u2014 built-in severity-based notification configuration that natively integrates with PagerDuty, Jira, and QuickSight; configure once in Security Hub console",
+        "EventBridge rules matching Security Hub finding events with severity-based filter patterns (e.g., severity.label = CRITICAL/HIGH) \u2192 SNS topic \u2192 PagerDuty integration; medium-severity rule \u2192 Lambda \u2192 Jira API; low-severity rule \u2192 Kinesis Firehose \u2192 S3 \u2192 daily QuickSight digest report; pattern is well-documented and supported",
+        "AWS Chatbot \u2014 Chatbot's severity-aware routing sends Security Hub findings to PagerDuty for high-severity, Jira for medium, and a digest channel for low without additional infrastructure"
+      ],
+      "correct": 2,
+      "explanation": "Tiered alerting on AWS-native primitives:\n\u2022 EventBridge: routing fabric. Match Security Hub finding events with FILTER patterns on the JSON event (severity, control ID, finding type, resource, etc.).\n\u2022 Targets: SNS (with subscription filters), Lambda (custom routing logic), Kinesis Firehose (for digest aggregation), Step Functions (workflow with approvals), AWS Chatbot (Slack/Teams), Incident Manager (incident response orchestration).\n\u2022 Common partners: PagerDuty (via SNS or partner integration), Jira (via Lambda or AppFlow), Splunk SOAR (partner).\n\nB: Security Hub doesn't have a built-in 'Tiered Alerting' feature; you wire it via EventBridge. C: Incident Manager is for incident-response coordination, not finding-routing automation. D: Chatbot is one consumer in this stack, not the routing engine.",
+      "pattern": "Alerting tier design: critical \u2192 page on-call (PagerDuty/Opsgenie), medium \u2192 ticket (Jira/ServiceNow), low \u2192 dashboard or weekly digest, informational \u2192 log only. Rate limiting and noise control via finding suppression. Always keep audit trail of alerts (CloudTrail + EventBridge logs to S3).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Security Hub findings via EventBridge",
+          "url": "https://docs.aws.amazon.com/securityhub/latest/userguide/securityhub-cwe-integration.html"
+        }
+      ]
+    },
+    {
+      "id": "secp020",
+      "scenario": "A regulated company needs to demonstrate compliance with PCI DSS and SOC 2 to auditors annually. They want to automate evidence collection for the parts AWS attests to (their share of shared responsibility) and the parts they configure.",
+      "question": "Which AWS service AUTOMATES evidence collection for compliance audits?",
+      "choices": [
+        "AWS Config conformance packs alone \u2014 packs deployed for each compliance framework produce a compliance score that auditors accept as audit evidence",
+        "AWS Audit Manager \u2014 pre-built frameworks (PCI DSS, SOC 2, HIPAA, FedRAMP, GDPR, ISO 27001, NIST 800-53, AWS Operational Best Practices, etc.); auto-collects evidence from CloudTrail, Config, Security Hub, IAM Access Analyzer, License Manager, AWS Artifact reports; produces audit-ready assessment reports with the evidence trail",
+        "AWS Artifact alone \u2014 Artifact provides AWS-side compliance reports (SOC 2 Type II, ISO 27001, PCI DSS, etc.) that customers download and submit directly to auditors as proof of full compliance",
+        "Amazon Inspector with the compliance-evidence feature \u2014 Inspector's vulnerability scans serve as the audit evidence package for security frameworks like PCI DSS"
+      ],
+      "correct": 1,
+      "explanation": "AWS Audit Manager automates customer-side evidence collection:\n\u2022 Frameworks: pre-built for PCI DSS, SOC 2, HIPAA, NIST 800-53, NIST CSF, FedRAMP, GDPR, ISO 27001, AWS FSBP, plus custom frameworks.\n\u2022 Evidence sources: CloudTrail (API audit logs), Config (resource configuration), Security Hub (findings), IAM Access Analyzer (access analysis), Inspector (vulnerability findings), License Manager, AWS Artifact (AWS-side attestations like SOC reports).\n\u2022 Output: Assessment reports (PDF/JSON) with the evidence trail, ready for auditor review.\n\u2022 Org-wide via delegated administrator.\n\nB: Artifact provides AWS-SIDE attestations only \u2014 necessary but covers only AWS's responsibility under shared responsibility model. C, D are partial pieces.",
+      "pattern": "Audit evidence stack: Audit Manager (orchestrate evidence collection by framework), Artifact (AWS attestations download), Config (resource compliance), Security Hub (findings), CloudTrail (audit trail), Macie (PII discovery proofs), Backup Audit Manager (backup compliance reports), Network Access Analyzer (network reachability proofs). Combine for full audit package.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Audit Manager",
+          "url": "https://docs.aws.amazon.com/audit-manager/latest/userguide/what-is.html"
+        }
+      ]
+    }
+  ]
+}

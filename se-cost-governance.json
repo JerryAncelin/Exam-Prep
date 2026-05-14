@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Cost Governance",
+    "id": "cost-governance",
+    "difficulty": "expert",
+    "description": "FinOps patterns, commitment-based discounts, anomaly detection, chargeback, tagging strategy, and rightsizing across an organization."
+  },
+  "questions": [
+    {
+      "id": "cost001",
+      "scenario": "A holding company runs 14 independent business units in one AWS Organization. Each unit has its own steady-state EC2 fleets. The CFO wants a 1-year commitment program that maximizes coverage flexibility across instance families and regions, but each business unit's finance team insists on seeing its own commitment savings on its monthly chargeback report \u2014 they will not accept blended pooled discounts.",
+      "question": "What commitment strategy meets both requirements?",
+      "choices": [
+        "Purchase EC2 Instance Savings Plans at the management account with sharing enabled, since EC2 SP gives the highest discount rate, and rely on proportional allocation in CUR for chargeback.",
+        "Purchase Compute Savings Plans at the management account with sharing enabled, and use Cost Explorer Savings Plans utilization grouped by linked account to attribute realized savings.",
+        "Purchase Compute Savings Plans at each linked account with Savings Plans sharing turned off at the organization level, so each unit's commitments apply only to its own usage.",
+        "Purchase Standard Reserved Instances at each linked account with capacity reservation, and disable RI sharing at the organization level."
+      ],
+      "correct": 2,
+      "explanation": "Compute Savings Plans give cross-family/region/Fargate/Lambda flexibility. The discriminator is the chargeback constraint \u2014 disabling Savings Plans sharing at the org level forces each linked account's commitment to apply only to its own usage, producing clean per-account chargeback. Sharing-enabled (A, D) creates pooled allocation that finance teams reject. Standard RIs (A) lock to instance family, losing flexibility.",
+      "pattern": "Compute SP for flexibility + sharing disabled for clean per-account chargeback.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Turning off shared reserved instances and Savings Plans discounts",
+          "url": "https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/ri-turn-off.html"
+        }
+      ]
+    },
+    {
+      "id": "cost002",
+      "scenario": "A SaaS provider's monthly AWS bill jumped from a stable $180k to $240k over six weeks. The increase is spread across many services and accounts and no single line item dominates. Leadership wants automated detection of similar drift in the future with minimal operational overhead, alerting only on statistically meaningful spikes (not every fluctuation), and root-cause attribution down to the linked account and service.",
+      "question": "Which approach meets these requirements with the least operational overhead?",
+      "choices": [
+        "Configure AWS Cost Anomaly Detection with a monitor of type 'AWS services' scoped to the organization, set an alert subscription with a dollar threshold high enough to suppress noise, and let the service ML-detect anomalies and attribute root cause.",
+        "Schedule a daily Lambda function to query the Cost Explorer GetCostAndUsage API, compute z-scores against a 30-day rolling baseline per service per account, and publish anomalies to SNS.",
+        "Enable AWS Cost and Usage Reports to S3, build an Athena view that compares week-over-week deltas per service per account, and schedule a QuickSight email report flagging items above a percentage threshold.",
+        "Configure AWS Budgets with monthly budgets per linked account and per service, set alert thresholds at 80% and 100% of forecasted spend, and route alerts to SNS for triage."
+      ],
+      "correct": 0,
+      "explanation": "Cost Anomaly Detection is purpose-built \u2014 uses ML to baseline spend, alerts only on statistically meaningful anomalies, and provides root-cause attribution per service and account. Budgets (A) alert on threshold breaches, not anomalies \u2014 they would not detect smooth 33% drift well. The Lambda+CE (C) and Athena/QuickSight (D) approaches both work but require building and maintaining detection logic \u2014 far higher operational overhead than the managed service.",
+      "pattern": "ML-based anomaly detection with root-cause attribution = Cost Anomaly Detection.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Cost Anomaly Detection",
+          "url": "https://docs.aws.amazon.com/cost-management/latest/userguide/manage-ad.html"
+        }
+      ]
+    },
+    {
+      "id": "cost003",
+      "scenario": "A company has 600 EC2 instances in production. CPU is consistently below 15% during business hours and near zero overnight. Many were sized 'just in case' three years ago. The team wants service-driven recommendations that include both rightsizing to smaller current-generation instance types AND identification of idle instances, factoring in CloudWatch memory metrics where available.",
+      "question": "Which service produces these recommendations?",
+      "choices": [
+        "AWS Systems Manager OpsCenter with a custom OpsItem rule that scans Performance Insights data to flag underutilized instances.",
+        "AWS Compute Optimizer with the enhanced infrastructure metrics paid feature enabled and the CloudWatch agent installed to publish memory metrics.",
+        "AWS Trusted Advisor's Low Utilization Amazon EC2 Instances check, which flags instances with low CPU and network and surfaces them in Cost Optimization.",
+        "Cost Explorer's EC2 rightsizing recommendations report, which uses 14 days of CloudWatch CPU and network data to recommend smaller instance types."
+      ],
+      "correct": 1,
+      "explanation": "Compute Optimizer produces both rightsizing AND idle recommendations, supports memory metrics when the CloudWatch agent publishes them, and supports enhanced infrastructure metrics for longer baselines. Trusted Advisor (D) flags low utilization but does not produce instance-type rightsizing recommendations and does not consume memory metrics. Cost Explorer rightsizing (C) is the older feature with a fixed 14-day window and CPU-only basis. OpsCenter (B) is for operational items, not rightsizing.",
+      "pattern": "Memory-aware rightsizing + idle detection = Compute Optimizer with CloudWatch agent.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Compute Optimizer",
+          "url": "https://docs.aws.amazon.com/compute-optimizer/latest/ug/what-is-compute-optimizer.html"
+        }
+      ]
+    },
+    {
+      "id": "cost004",
+      "scenario": "An engineering org has 80 AWS accounts and uses tags for cost allocation. An audit revealed that 35% of resources are missing the mandatory CostCenter tag, and another 15% have inconsistent values like 'eng', 'engineering', 'Engineering Dept'. Leadership wants a strategy that (1) prevents new untagged or inconsistently tagged resources, (2) reports on existing tag compliance, and (3) requires no per-account configuration.",
+      "question": "Which combination of services delivers all three?",
+      "choices": [
+        "Apply an SCP at the org root that denies resource creation when CostCenter is missing, and use AWS Config aggregator with the required-tags managed rule.",
+        "Use AWS Service Catalog with a TagOption Library to enforce tags at provisioning time, and use AWS Cost and Usage Reports to detect non-compliant allocations after the fact.",
+        "Use AWS Resource Access Manager to share a tagging policy across accounts, and use Resource Groups Tag Editor to find and remediate non-compliant resources.",
+        "Use AWS Organizations tag policies in enforced mode to validate the CostCenter tag values on tag operations, combined with an AWS Config Conformance Pack at the org level deploying the required-tags rule."
+      ],
+      "correct": 3,
+      "explanation": "Tag policies (in enforced mode) are the AWS-native mechanism that validates tag *values* and prevents non-compliant tag operations \u2014 addresses both 'missing' and 'inconsistent value' cases together, deploys org-wide. A Config conformance pack with required-tags reports existing compliance org-wide. Option A's SCP can deny missing tags but cannot enforce specific allowed *values*, so it does not solve the 'eng/engineering' problem. Option C confuses RAM (resource sharing) with tagging. Option B's Service Catalog only enforces tags on Service-Catalog-provisioned resources, missing direct creates.",
+      "pattern": "Org-wide tag value enforcement = tag policies; org-wide compliance reporting = Config conformance pack.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Tag policies in AWS Organizations",
+          "url": "https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_tag-policies.html"
+        }
+      ]
+    },
+    {
+      "id": "cost005",
+      "scenario": "A bursty data pipeline runs on EMR for about 6 hours every weekday with variable workloads. Cost per job has been climbing as data volume grows. The data team wants to reduce compute cost while preserving job completion SLAs. They have already moved to Graviton-based instance types. The cluster runs Spark with retry semantics and idempotent stages.",
+      "question": "Select the TWO purchase strategies that together maximize EMR cluster savings while preserving job-completion SLAs for a Spark workload with retry semantics.",
+      "choices": [
+        "Run task nodes on Spot using a fleet with multiple instance types and capacity-optimized allocation strategy \u2014 task nodes are interruption-tolerant for Spark and the diverse fleet reduces interruption rate",
+        "Cover the entire cluster with EC2 Compute Savings Plans at the all-upfront 3-year tier, with EMR-managed scaling targeting the committed capacity",
+        "Run all EMR nodes (primary, core, task) on Spot using a fleet with the lowest-price allocation strategy, and rely on Spark retry to handle interruptions",
+        "Run primary node and core nodes On-Demand (or with capacity reservations) \u2014 losing core nodes means HDFS data loss and likely job failure, so they must NOT be on Spot",
+        "Reserve primary, core, and task nodes with 1-year No Upfront Standard RIs sized to peak, and turn off EMR-managed scaling so capacity is predictable"
+      ],
+      "explanation": "(D) Primary and core On-Demand protects from job loss when Spot is reclaimed (core node loss = HDFS block loss). (A) Task nodes on Spot fleet with capacity-optimized allocation gives the cost reduction while task interruptions are absorbed by Spark retries. Wrong: (C) Putting core on Spot fails the job on core eviction. (B) Reserving to peak over-commits during low periods. (E) 3-year SP commits to a workload growing in volume \u2014 wrong fit, and SP doesn't address right-sizing.",
+      "pattern": "EMR cost: On-Demand primary/core + Spot fleet (capacity-optimized) for task nodes.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Use Spot Instances with Amazon EMR",
+          "url": "https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-instance-purchasing-options.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "cost006",
+      "scenario": "A finance team needs a single cost dataset for 220 AWS accounts that supports (1) ad-hoc Athena queries for chargeback, (2) historical reprocessing if discount or allocation rules change retroactively, (3) tracking of resource-level utilization including unblended/amortized/blended views, and (4) export to a third-party BI tool. They currently rely solely on Cost Explorer.",
+      "question": "What should they implement?",
+      "choices": [
+        "Enable an AWS Cost and Usage Report (CUR 2.0) at the org management account, configured to deliver hourly Parquet to S3 with resource IDs and split cost allocation data, partitioned by date \u2014 query directly with Athena and export to the BI tool from S3.",
+        "Schedule a daily Lambda using the Cost Explorer GetCostAndUsageWithResources API, write results to S3, and build an Athena table on top \u2014 re-export historical periods on demand by re-querying Cost Explorer.",
+        "Configure AWS Cost Categories grouping accounts into hierarchies, then use the Cost Categories API to extract data for the BI tool \u2014 Cost Categories supports historical re-processing automatically.",
+        "Use AWS Billing Conductor to consolidate billing data per BU and export the resulting line items to S3 nightly via the AWS CLI in a scheduled job."
+      ],
+      "correct": 0,
+      "explanation": "CUR 2.0 is the canonical line-item-level cost dataset on AWS \u2014 Parquet, partitioned, queryable from Athena, includes amortized/unblended/blended cost columns and resource IDs, foundation for BI. Cost Explorer API (D) has lookback limits, throttling concerns, and lacks columns. Billing Conductor (C) is for resellers and pro-forma billing \u2014 not the right primitive. Cost Categories (A) is a grouping construct that overlays CUR; not by itself a queryable line-item dataset.",
+      "pattern": "Line-item cost dataset for BI/Athena/chargeback = AWS Cost and Usage Report.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "What is the AWS Cost and Usage Report?",
+          "url": "https://docs.aws.amazon.com/cur/latest/userguide/what-is-cur.html"
+        }
+      ]
+    },
+    {
+      "id": "cost007",
+      "scenario": "A company runs 90 RDS PostgreSQL instances. Most are Multi-AZ, several have read replicas. The SRE team wants the deepest commitment discount for steady-state usage, but the database team frequently changes instance class within the same family as workloads tune (db.r6i.2xlarge \u2192 db.r6i.4xlarge), and occasionally switches engines (PostgreSQL \u2192 Aurora PostgreSQL during a migration).",
+      "question": "Which RDS pricing strategy fits?",
+      "choices": [
+        "Buy 1-year No Upfront Convertible RDS Reserved Instances \u2014 but RDS Reserved Instances do not have a Convertible option, so use Standard RIs at the family-level for size-flexibility.",
+        "Buy 3-year All Upfront Standard RDS Reserved Instances locked to specific instance class, since this provides the maximum discount.",
+        "Buy 1-year No Upfront RDS Reserved Instances with size flexibility within the same instance family and engine, accepting that engine changes (PostgreSQL \u2192 Aurora) will not retain the discount.",
+        "Buy Compute Savings Plans, which apply automatically to RDS usage including instance class changes and engine migrations."
+      ],
+      "correct": 2,
+      "explanation": "RDS RIs offer size flexibility within the same engine and family for Standard RIs (size flex applies automatically \u2014 db.r6i.2xlarge counts as 2 normalized units, etc.), addressing within-family resizing. There is no 'Convertible' option for RDS RIs (B is wrong; that's an EC2 RI feature). Option B locks to specific class, losing flexibility. Option D is wrong because Compute Savings Plans only apply to EC2/Fargate/Lambda \u2014 they do NOT apply to RDS. The honest answer: get size-flex within family/engine, accept that engine changes break the discount.",
+      "pattern": "RDS RIs are size-flex within family/engine; no Convertible; SP do not cover RDS.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Reserved DB instances for Amazon RDS",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithReservedDBInstances.html"
+        }
+      ]
+    },
+    {
+      "id": "cost008",
+      "scenario": "A game studio's S3 bucket holds 2 PB of player session telemetry. Files are written hourly, queried heavily for the first 30 days, occasionally during the next 90 days, and almost never afterward but must be retained 7 years for compliance. File sizes vary widely \u2014 most 1-50 MB, some under 128 KB.",
+      "question": "Which lifecycle and storage configuration minimizes cost over 7 years while preserving query latency for the first 30 days?",
+      "choices": [
+        "Write to S3 One Zone-IA from the start to save 20% versus Standard, transition to S3 Glacier Flexible Retrieval at 90 days; rely on Cross-Region Replication for the 7-year durability guarantee.",
+        "Write directly to S3 Intelligent-Tiering with the Archive Access and Deep Archive Access tiers enabled \u2014 Intelligent-Tiering has no minimum object size billing penalty for small objects and moves objects automatically based on access patterns.",
+        "Write to S3 Standard, transition to S3 Standard-IA at 30 days, then to S3 Glacier Deep Archive at 120 days; do not lifecycle small objects below 128 KB because IA has a minimum object size for billing.",
+        "Write to S3 Standard, transition all objects to S3 Glacier Instant Retrieval at 30 days and to S3 Glacier Deep Archive at 120 days, since Glacier Instant Retrieval gives millisecond access for the 30-90 day window."
+      ],
+      "correct": 1,
+      "explanation": "Two constraints discriminate: heterogeneous object sizes including <128KB, and two cooling phases. Intelligent-Tiering's archive tiers handle the cooling automatically AND don't charge minimum-object-size on small objects (S3 Standard-IA charges minimum 128 KB billing per object \u2014 option A overpays for the small-file long tail). Option D's Glacier Instant Retrieval at 30 days conflicts with 'heavy' query traffic for the first 30 days. Option A's One Zone-IA loses cross-AZ durability (insufficient for 7-year compliance) and adds CRR cost.",
+      "pattern": "Heterogeneous sizes + multiple cooling phases = Intelligent-Tiering with archive tiers.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon S3 Intelligent-Tiering",
+          "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/intelligent-tiering.html"
+        }
+      ]
+    },
+    {
+      "id": "cost009",
+      "scenario": "A retailer's NAT Gateway charges have grown to $42k/month. The bulk of egress traffic is to S3 (image processing pulls), DynamoDB (catalog reads), and ECR (container image pulls during deployments). The VPC has private subnets with workloads in three AZs.",
+      "question": "Select the TWO actions that together most reduce NAT Gateway data-processing charges for a workload pulling from S3, DynamoDB, and ECR.",
+      "choices": [
+        "Move all workloads to public subnets with public IPs and use security groups to block ingress \u2014 outbound traffic from public subnets does not incur NAT charges",
+        "Enable S3 Transfer Acceleration on the buckets and route ECR pulls through CloudFront \u2014 both reduce per-GB transfer cost compared to NAT",
+        "Add S3 and DynamoDB Gateway VPC Endpoints \u2014 Gateway endpoints are free and route traffic directly without traversing NAT",
+        "Add Interface VPC Endpoints (PrivateLink) for ECR and ECR API so container image pulls stay inside the VPC \u2014 eliminates the ECR portion of NAT egress",
+        "Replace NAT Gateways with NAT instances in each AZ to avoid per-GB processing fees \u2014 NAT instances are cheaper because they only bill for EC2 hours"
+      ],
+      "explanation": "(C) Gateway endpoints (S3, DynamoDB) are free and bypass NAT \u2014 eliminate the dominant share of NAT data-processing for those services. (D) Interface endpoints for ECR + ECR API + S3 (for image layer downloads) keep image pulls inside the VPC. Wrong: (E) NAT instances are operationally worse and still pay for EC2 + processing. (A) Public subnets break the security model. (B) S3 Transfer Acceleration accelerates uploads from internet to S3 \u2014 does not help VPC-to-S3 cost.",
+      "pattern": "NAT cost reduction = Gateway endpoints (S3/DDB) + Interface endpoints (ECR/etc.).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "VPC endpoints",
+          "url": "https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints.html"
+        }
+      ],
+      "correctMulti": [
+        2,
+        3
+      ]
+    },
+    {
+      "id": "cost010",
+      "scenario": "A platform team manages 50 dev/test AWS accounts. Each account has resources running 24/7 even though developers only use them roughly 10 hours per weekday. The team wants automated stop/start with the lowest operational overhead and reasonable governance \u2014 developers should be able to override when they need to.",
+      "question": "Which approach is best?",
+      "choices": [
+        "Use AWS Systems Manager Maintenance Windows in each account to run the AWS-StopEC2Instance runbook nightly and AWS-StartEC2Instance at 8am, scoped by tag.",
+        "Use AWS Auto Scaling group scheduled actions to scale group capacity to zero overnight, requiring all dev/test workloads to be re-architected behind ASGs.",
+        "Deploy AWS Instance Scheduler in each account from CloudFormation StackSets, defined per AWS Organizations OU; use schedules tagged on resources, and let users override by changing the schedule tag value.",
+        "Build EventBridge cron rules per account that invoke Lambda functions to call ec2:StopInstances and rds:StopDBInstance on a tag query, and let users override by setting a 'KeepRunning=true' tag."
+      ],
+      "correct": 2,
+      "explanation": "AWS Instance Scheduler is a published AWS Solution exactly for this \u2014 managed CloudFormation that handles EC2 and RDS, supports per-resource schedule tags, supports override behavior, and deploys cleanly via StackSets. Option C works but is build-and-maintain across 50 accounts. Option D with Maintenance Windows works for EC2 but is awkward for fleet-wide schedules with overrides and does not natively handle RDS start/stop. Option B requires re-architecting workloads \u2014 non-starter for dev/test with persistent state.",
+      "pattern": "Multi-account scheduled stop/start = AWS Instance Scheduler solution via StackSets.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Instance Scheduler",
+          "url": "https://docs.aws.amazon.com/solutions/latest/instance-scheduler-on-aws/solution-overview.html"
+        }
+      ]
+    },
+    {
+      "id": "cost011",
+      "scenario": "A company purchased $500k of Compute Savings Plans last quarter. Utilization has dropped to 78% as a major workload was moved to Lambda Provisioned Concurrency, and there is unused commitment being wasted. Leadership wants both (1) a process to recover utilization, and (2) future protection against the same situation.",
+      "question": "Select the TWO actions that together address both requirements.",
+      "choices": [
+        "For future purchases, ladder smaller commitments that match a conservative baseline of always-on usage, and let burst usage run On-Demand or absorb into incremental commitments later.",
+        "Move additional eligible workloads (Fargate, Lambda, EC2) into Regions and accounts where the SP is sharing-enabled so the unused commitment gets consumed.",
+        "Resell unused Compute Savings Plans on the AWS Reserved Instance Marketplace to recover the upfront cost.",
+        "For future purchases, switch to 3-year All Upfront Compute SP since the higher discount offsets utilization risk.",
+        "Open a support case to convert the unused Compute SP commitment to EC2 Instance SP at a higher discount tier."
+      ],
+      "correctMulti": [
+        0,
+        1
+      ],
+      "explanation": "(B) Compute SP applies to Lambda and Fargate AND EC2 \u2014 directing more workloads into the Regions/accounts where SP can be consumed lifts utilization. (A) FinOps guidance is to commit to the conservative steady-state baseline and run burst on-demand, exactly to avoid stranded commitments. Wrong: (C) Savings Plans cannot be resold on the RI Marketplace \u2014 that's an EC2 RI-only feature. (E) You cannot 'convert' Compute SP to Instance SP via support \u2014 once purchased, the commitment is fixed. (D) 3-year All Upfront makes the stranded-commitment problem worse, not better.",
+      "pattern": "Stranded SP recovery: redirect eligible workloads + future ladder to baseline.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Savings Plans best practices",
+          "url": "https://docs.aws.amazon.com/savingsplans/latest/userguide/sp-best-practices.html"
+        }
+      ]
+    },
+    {
+      "id": "cost012",
+      "scenario": "A company wants to chargeback shared service costs (a centralized network account running Transit Gateway, a shared logging account running CloudTrail and a Kinesis Firehose to S3, and a security tooling account running GuardDuty and Inspector) back to consuming business unit accounts. Today these costs sit on the shared accounts and are not allocated.",
+      "question": "Which approach produces an auditable allocation of shared costs to consuming accounts with the least manual effort?",
+      "choices": [
+        "Use AWS Cost Categories rules to define a Shared Services category and allocate its cost across accounts using a Split Charge Rule (proportional, fixed, or even split) \u2014 Cost Categories applies retroactively up to 12 months and produces auditable allocation columns in the CUR.",
+        "Manually maintain a spreadsheet each month that splits the shared account's bill across BUs based on usage estimates, and email the resulting chargeback to BU finance contacts.",
+        "Use AWS Billing Conductor to create a custom pricing plan that overrides the shared account's discount rate and proportionally bills BUs at a markup.",
+        "Tag all shared-service resources with each consuming BU's CostCenter tag and rely on Cost Allocation Tags \u2014 the CUR will then attribute the cost across BUs automatically."
+      ],
+      "correct": 0,
+      "explanation": "Cost Categories Split Charge Rules are the AWS-native auditable mechanism for allocating shared costs (e.g., Transit Gateway, central logging) across consuming accounts using proportional, even, or fixed splits \u2014 and the rules apply up to 12 months retroactively, with allocation visible in CUR. Option B is do-it-yourself with no audit trail. Option C confuses Billing Conductor (pro-forma reseller billing) with chargeback. Option D is impossible for true shared infrastructure: a Transit Gateway attachment cannot belong to multiple BUs at once, so tag-based allocation cannot represent shared infrastructure correctly.",
+      "pattern": "Shared cost chargeback with audit = Cost Categories Split Charge Rules.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Splitting charges within Cost Categories",
+          "url": "https://docs.aws.amazon.com/cost-management/latest/userguide/splitcharges.html"
+        }
+      ]
+    },
+    {
+      "id": "cost013",
+      "scenario": "A startup runs a stateless web tier on EC2 behind an ALB. Traffic is highly variable: weekday peaks at 200 instances, nights and weekends as low as 8. The CFO has approved $50k/year for commitment-based discounts to cut on-demand spend, but not more \u2014 over-committing here is unacceptable.",
+      "question": "What sizing strategy maximizes savings while ensuring zero stranded commitment?",
+      "choices": [
+        "Compute Savings Plans sized to the *minimum* baseline (8 instances 24/7) so commitment is always fully utilized; the remaining capacity runs On-Demand or Spot.",
+        "Compute Savings Plans sized to the *average* hourly usage across the week, accepting that some commitment is wasted during low-traffic hours but recovered during peaks.",
+        "EC2 Instance Savings Plans sized to peak with size flexibility within the family \u2014 the family-level flexibility re-allocates the commitment automatically when fewer instances are running.",
+        "Compute Savings Plans sized to the weekly *peak* (200 instances) to maximize the discount, then disable the SP during low-traffic hours via the AWS CLI to avoid stranded commitment."
+      ],
+      "correct": 0,
+      "explanation": "FinOps rule for variable workloads with hard 'no stranded commitment' constraints: commit to the *baseline* (minimum always-on), run everything above that On-Demand or Spot. Guarantees 100% commitment utilization. Option B over-commits \u2014 the average exceeds night/weekend usage, stranding spend. Option D is wrong on a fact: Savings Plans cannot be 'disabled' for hours of the day \u2014 they are a continuous hourly commitment. Option C misreads SP mechanics \u2014 Instance SP commits dollars-per-hour to a family/region, not a count of instances; idle hours still strand commitment.",
+      "pattern": "Variable workload + zero stranded commitment = SP at minimum baseline, burst On-Demand.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Understanding Savings Plans",
+          "url": "https://docs.aws.amazon.com/savingsplans/latest/userguide/what-is-savings-plans.html"
+        }
+      ]
+    },
+    {
+      "id": "cost014",
+      "scenario": "An ML team's S3 bucket holds 800 TB of training data accessed unpredictably \u2014 sometimes a dataset goes untouched for months, then is read 50 times in a week when a researcher returns to it. The team currently uses S3 Standard. Object sizes range from 50 MB to 5 GB. Cost is the primary concern, but a one-time per-object retrieval delay is acceptable.",
+      "question": "Which storage configuration is most cost-effective?",
+      "choices": [
+        "Move to S3 Glacier Flexible Retrieval; researchers issue a Standard restore (3-5 hour) when they need data, then read for the next week before objects re-archive automatically.",
+        "Move to S3 One Zone-IA; researcher access pattern fits the IA model, and One Zone-IA is 20% cheaper than Standard-IA.",
+        "Move to S3 Intelligent-Tiering with the Archive Access (90 days no access \u2192 Archive) and Deep Archive Access (180 days \u2192 Deep Archive) tiers enabled; the service auto-moves cold objects and auto-restores on access.",
+        "Keep S3 Standard but enable S3 Lifecycle to transition objects to S3 Standard-IA after 30 days and back to Standard if accessed (S3 Lifecycle automatically restores accessed objects to Standard)."
+      ],
+      "correct": 2,
+      "explanation": "Intelligent-Tiering with optional Archive Access tiers handles unpredictable access patterns automatically \u2014 no monitoring needed, no minimum object-size penalty for the file sizes here, and auto-tiers based on observed access. Archive tiers make this much cheaper than IA-only when objects truly go cold. Option A's Glacier Flexible Retrieval requires explicit restore operations and re-archive \u2014 large operational burden. Option D is factually wrong \u2014 S3 Lifecycle does NOT 'auto-restore' to Standard. Option B's One Zone-IA is single-AZ and risks data loss on AZ failure.",
+      "pattern": "Unpredictable access pattern with cold tail = Intelligent-Tiering with Archive tiers.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "S3 Intelligent-Tiering Archive configurations",
+          "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/intelligent-tiering-overview.html"
+        }
+      ]
+    },
+    {
+      "id": "cost015",
+      "scenario": "A company runs analytics jobs on Amazon Redshift. The cluster is heavily used 9am-7pm on weekdays and idle outside those hours. They want to reduce spend while keeping the existing schema and queries unchanged.",
+      "question": "Select the TWO actions that effectively reduce Redshift cost for this pattern.",
+      "choices": [
+        "Apply a Redshift Reserved Node purchase to the existing nodes \u2014 Reserved Nodes scale to zero billing during pauses, so this stacks with pause/resume.",
+        "Convert the cluster to Redshift Spectrum-only by moving all data to S3 \u2014 Spectrum is billed per TB scanned, lower for low-utilization clusters.",
+        "Migrate from Redshift provisioned to Redshift Serverless \u2014 Serverless bills only for the seconds the workload runs and idles to zero between queries.",
+        "Enable Redshift concurrency scaling and manual WLM tuning to reduce concurrency-driven over-provisioning.",
+        "Pause the Redshift provisioned cluster outside business hours via a scheduled EventBridge rule that calls the PauseCluster API; storage is still billed but compute is not."
+      ],
+      "correctMulti": [
+        2,
+        4
+      ],
+      "explanation": "(C) Redshift Serverless idles to near-zero between queries \u2014 well-suited to bursty/business-hours workloads. (E) Pausing a provisioned cluster suspends compute billing while preserving storage and the cluster definition \u2014 directly addresses 'idle outside hours'. Wrong: (A) Redshift Reserved Nodes commit to a node-hour rate; pausing does not stop the RI charge \u2014 the commitment is paid regardless. (D) Concurrency scaling/WLM tuning addresses performance, not idle-hour cost. (B) Moving entirely to Spectrum is a major re-architecture that abandons the cluster model \u2014 not 'keeping schema and queries unchanged'.",
+      "pattern": "Redshift business-hours pattern: Serverless OR pause/resume; RIs don't pause-friendly.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Pausing and resuming clusters",
+          "url": "https://docs.aws.amazon.com/redshift/latest/mgmt/managing-cluster-operations.html"
+        }
+      ]
+    },
+    {
+      "id": "cost016",
+      "scenario": "A company's monthly CloudWatch Logs bill is dominated by ingestion ($/GB ingested) and long-term storage. Verbose application DEBUG logs from 200 services account for 70% of volume, but only ~5% of those logs are ever queried \u2014 usually only when a specific incident is investigated. Compliance requires 1-year retention of all logs.",
+      "question": "Select the TWO changes that together reduce CloudWatch Logs cost while preserving 1-year compliance retention.",
+      "choices": [
+        "Convert all log groups to CloudWatch Logs Anomaly Detection mode \u2014 Anomaly Detection mode does not charge ingestion fees, only per-anomaly fees",
+        "Enable CloudWatch Logs encryption with a customer-managed KMS key \u2014 encrypted log groups have a discounted ingestion rate",
+        "Subscribe the verbose log groups to a Kinesis Data Firehose that writes to S3 with a Glacier Deep Archive transition at 30 days \u2014 moves the cold long-tail to much cheaper storage while preserving retention",
+        "Reduce CloudWatch retention to 7 days for active troubleshooting and use Athena (or CloudWatch Logs Insights via S3 export) for occasional queries against the S3 archive",
+        "Reduce CloudWatch retention to 30 days and rely on the Logs Insights query history cache to reconstruct logs older than 30 days when investigating incidents"
+      ],
+      "explanation": "(C) Subscription Filter \u2192 Firehose \u2192 S3 with Glacier transition tiers the cold long tail to much cheaper $/GB storage while preserving 1-year retention. (D) Short CloudWatch retention reduces ongoing storage cost; Athena over S3 covers rare incident queries. Wrong: (E) Logs Insights does not have a 'query history cache' that reconstructs deleted logs. (A) Anomaly Detection is built ON TOP of ingestion (does not replace billing). (B) KMS encryption does not change ingestion pricing.",
+      "pattern": "CloudWatch Logs cost: short retention + Subscription Filter to S3 + Athena for cold queries.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Exporting log data to Amazon S3",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/S3Export.html"
+        }
+      ],
+      "correctMulti": [
+        2,
+        3
+      ]
+    },
+    {
+      "id": "cost017",
+      "scenario": "A platform team wants to give application teams self-service ability to provision approved infrastructure (RDS, ElastiCache, OpenSearch domains) while enforcing tagging, sizing limits, and a cost ceiling per provisioned product. Application teams should not need IAM permissions on the underlying services directly.",
+      "question": "Select the TWO Service Catalog features that together enforce the self-service-with-guardrails pattern.",
+      "choices": [
+        "AWS Systems Manager Change Manager with approved change templates \u2014 Change Manager enforces tags, sizing parameters, and cost limits via the change template schema",
+        "Launch Constraints \u2014 application teams have permission only to launch via the catalog under an assumed role, never holding direct service permissions on RDS/ElastiCache/OpenSearch",
+        "TagOptions Library to enforce consistent tagging at provisioning time, plus parameter Constraints (allowed values, allowed pattern) to limit sizing parameters in the catalog product templates",
+        "AWS CloudFormation Hooks (third-party) configured at the org level to validate every CloudFormation deployment with application teams using CloudFormation directly with IAM permissions on each service",
+        "AWS Proton environment templates with parameter validation \u2014 Proton has a TagOptions library and inherent cost-ceiling enforcement during deployment"
+      ],
+      "explanation": "(C) TagOptions + parameter Constraints in Service Catalog products enforce tags and sizing at provisioning time. (B) Launch Constraints let users provision via a role they don't have direct service access to \u2014 exactly the requirement. Wrong: (E) Proton doesn't have a TagOptions library or inherent cost-ceiling enforcement. (A) Change Manager is for operational change management, not service-provisioning guardrails. (D) Hooks alone don't deliver the 'no direct service permissions' requirement.",
+      "pattern": "Self-service infra with guardrails = Service Catalog TagOptions + Constraints + Launch Constraints.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Service Catalog",
+          "url": "https://docs.aws.amazon.com/servicecatalog/latest/adminguide/introduction.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "cost018",
+      "scenario": "A company's CloudFront bill has grown to $90k/month. The largest line item is data transfer out to viewers globally. The content team has not changed origin or content patterns. The CDN is used for both static assets (images, CSS, JS) and JSON API responses behind /api/.",
+      "question": "Which CloudFront pricing change can reduce the data transfer cost meaningfully?",
+      "choices": [
+        "Enroll in CloudFront Security Savings Bundle \u2014 it discounts data transfer by 30% in exchange for a 1-year commitment to AWS WAF spend.",
+        "Negotiate a private pricing agreement with AWS for committed CloudFront data transfer; or, if egress is dominated by a few regions, configure the price class (e.g., Use only US, Canada, Europe) to exclude high-cost edge regions you don't need.",
+        "Migrate the API responses to AWS Global Accelerator \u2014 Global Accelerator's Anycast routing has lower per-GB pricing than CloudFront for API workloads.",
+        "Enable CloudFront Origin Shield in every region \u2014 Origin Shield reduces data transfer by collapsing origin requests."
+      ],
+      "correct": 1,
+      "explanation": "For meaningful CloudFront DTO reduction at this scale, the realistic levers are: committed-use private pricing (negotiated agreement directly with AWS) or restricting the price class to exclude expensive edge regions when global presence isn't needed. Option A invents 'CloudFront Security Savings Bundle' \u2014 no such product. Option C confuses the products: Global Accelerator is for TCP/UDP performance and has different (often higher) pricing for egress; not a CloudFront-DTO replacement. Option D's Origin Shield reduces *origin* fetch cost (origin \u2192 edge), NOT edge \u2192 viewer DTO which is the dominant line item.",
+      "pattern": "CloudFront DTO cost levers: private pricing or price class restriction.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Choosing the price class for a CloudFront distribution",
+          "url": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/PriceClass.html"
+        }
+      ]
+    },
+    {
+      "id": "cost019",
+      "scenario": "A fintech runs daily batch reconciliation on Lambda \u2014 about 18,000 invocations per night, each lasting roughly 90 seconds and using 3008 MB. Cold start performance is not a concern (it's a batch). The Lambda spend has become a noticeable line item.",
+      "question": "Which change reduces the cost of this specific batch workload?",
+      "choices": [
+        "Migrate the workload to Lambda@Edge \u2014 Lambda@Edge has lower per-ms pricing for batch jobs because of edge-location pricing tiers.",
+        "Switch the function's architecture from x86_64 to arm64 (Graviton) where the runtime supports it \u2014 Graviton offers ~20% lower per-ms price with similar or better performance for many workloads.",
+        "Cover the Lambda usage with EC2 Compute Savings Plans at 3-year All Upfront \u2014 Compute SP applies to Lambda duration and gives the deepest discount.",
+        "Configure Lambda Provisioned Concurrency at 18,000 to pre-warm capacity for the batch \u2014 Provisioned Concurrency is cheaper per-ms than on-demand invocation."
+      ],
+      "correct": 1,
+      "explanation": "Graviton on Lambda (arm64 architecture) is roughly ~20% cheaper per ms than x86 with similar performance for most workloads \u2014 a direct, low-risk reduction for batch where cold start isn't a concern. Option B is wrong on multiple counts: Provisioned Concurrency is for cold-start mitigation in latency-sensitive workloads, it is *more* expensive overall, and you don't 'set' it to 18,000. Option A \u2014 Lambda@Edge has *higher* per-ms pricing than regular Lambda. Option C \u2014 SP DO apply to Lambda but 3-year All Upfront over-commits at the wrong (more expensive) base rate; the recommendation is 1-year No Upfront paired with Graviton.",
+      "pattern": "Lambda cost: arm64 (Graviton) for ~20% reduction; SP for committed-use baseline.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda processor architectures",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/foundation-arch.html"
+        }
+      ]
+    },
+    {
+      "id": "cost020",
+      "scenario": "A company has four AWS Organizations OUs: Production, Non-Production, Sandbox, and Security. Sandbox accounts have repeatedly racked up unexpected costs (someone provisioned 50 GPU instances over a weekend). Leadership wants automatic enforcement: when any account in Sandbox crosses $5k/month, all new resource creation must be blocked, but existing resources should remain running so research data is not lost.",
+      "question": "Which approach implements this with the lowest operational overhead?",
+      "choices": [
+        "AWS Budgets with a Budget Action that triggers AWS Config to delete all resources in the account that violate a 'cost-budget-compliant' rule.",
+        "AWS Budgets with email alerts at 80% and 100%, plus an EventBridge rule that detaches the AdministratorAccess role from Sandbox accounts when 100% is reached.",
+        "A scheduled Lambda that polls Cost Explorer hourly and, on threshold breach, calls Organizations to move the offending account to a quarantine OU with restrictive SCPs; on the next billing cycle, move the account back.",
+        "AWS Budgets with a Budget Action that, when triggered, attaches a Deny SCP to the Sandbox OU which blocks ec2:RunInstances, rds:CreateDBInstance, and similar Create/Run actions; existing resources are unaffected."
+      ],
+      "correct": 3,
+      "explanation": "Budgets Actions support attaching an IAM policy or SCP automatically when a budget threshold is crossed \u2014 exactly the use case. The Deny SCP blocks Create/Run actions while leaving existing resources running. Option B's 'detach AdministratorAccess role' is fragile and does not actually prevent provisioning by other roles or service-linked principals. Option C is build-and-maintain code that duplicates a managed feature, with cross-cycle re-move complexity. Option A is wrong because Config doesn't 'delete' resources to comply with a rule, and 'delete all resources' contradicts 'existing resources should remain running'.",
+      "pattern": "Auto-block on budget breach = Budgets Actions attaching a Deny SCP.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Configuring AWS Budgets actions",
+          "url": "https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-controls.html"
+        }
+      ]
+    }
+  ]
+}

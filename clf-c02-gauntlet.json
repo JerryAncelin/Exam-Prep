@@ -14,10 +14,10 @@
       "choices": [
         "Performance Efficiency",
         "Operational Excellence",
-        "Reliability",
-        "Security"
+        "Security",
+        "Reliability"
       ],
-      "correct": 2,
+      "correct": 3,
       "explanation": "The Reliability pillar is specifically about a workload's ability to perform its intended function correctly and consistently, including recovery from failures and scaling to meet demand. Multi-AZ design, fault isolation, and automated recovery all live here.\n\nPerformance Efficiency (A) is about using compute resources efficiently — right-sizing, selecting the right instance type, monitoring. Operational Excellence (B) covers running and monitoring systems, continuous improvement, and runbook quality — related but not the same as recovering from failure. Security (D) is confidentiality, integrity, and access controls. The trap: candidates often pick Operational Excellence because it sounds like 'keeping things running,' but recovery from infrastructure failure is squarely a Reliability concept.",
       "pattern": "Six pillars of Well-Architected: Operational Excellence, Security, Reliability, Performance Efficiency, Cost Optimization, Sustainability. Key distinctions — Reliability = recovery + availability; Operational Excellence = run/monitor/improve processes; Performance Efficiency = right-sized resources. If the question mentions 'recover from failure,' the answer is almost always Reliability.",
       "references": [
@@ -39,12 +39,12 @@
       "scenario": "A security engineer is rotating a database password stored in AWS Secrets Manager. The application retrieves the secret at runtime using an IAM role. The engineer wants the rotation to happen automatically every 30 days without application downtime.",
       "question": "Which AWS service integration enables automatic rotation of the secret?",
       "choices": [
-        "AWS Systems Manager Parameter Store with a scheduled EventBridge rule",
         "AWS Secrets Manager with a Lambda rotation function",
-        "AWS KMS with a custom key policy that expires every 30 days",
-        "AWS IAM with a credential report triggered monthly"
+        "AWS Systems Manager Parameter Store with a scheduled EventBridge rule",
+        "AWS IAM with a credential report triggered monthly",
+        "AWS KMS with a custom key policy that expires every 30 days"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "Secrets Manager has native automatic rotation that invokes an AWS-managed or custom Lambda rotation function on a defined schedule. For supported databases (RDS, Redshift, DocumentDB), AWS provides prebuilt rotation Lambdas — you configure the schedule, Secrets Manager handles the rest.\n\nParameter Store (A) stores configuration and secrets but does NOT provide native rotation — you'd have to build the whole rotation pipeline yourself. KMS key policies (C) don't expire on a schedule, and KMS keys protect secrets but are not themselves rotated this way (KMS has its own annual key rotation that's unrelated). IAM credential reports (D) are audit artifacts, not rotation mechanisms. The trap: Parameter Store sounds like it should do rotation because it 'also stores secrets,' but only Secrets Manager has the rotation feature.",
       "pattern": "Parameter Store vs. Secrets Manager: Parameter Store = config + secrets, free tier available, NO native rotation. Secrets Manager = secrets only, costs per secret + API call, HAS native rotation via Lambda. If the question mentions 'automatic rotation,' the answer is Secrets Manager.",
       "references": [
@@ -66,12 +66,12 @@
       "scenario": "A company's security team wants a single, consolidated view of findings across GuardDuty, Inspector, Macie, and IAM Access Analyzer for all accounts in their AWS Organization. They do not want to build custom aggregation.",
       "question": "Which service provides this consolidated view natively?",
       "choices": [
-        "AWS Trusted Advisor",
-        "AWS Security Hub",
+        "Amazon CloudWatch",
         "AWS Config",
-        "Amazon CloudWatch"
+        "AWS Security Hub",
+        "AWS Trusted Advisor"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "AWS Security Hub is the aggregation layer specifically designed to ingest findings from GuardDuty, Inspector, Macie, IAM Access Analyzer, Firewall Manager, and many third-party tools, normalizing them into the AWS Security Finding Format (ASFF) and presenting them in a single dashboard across accounts and regions.\n\nTrusted Advisor (A) gives best-practice recommendations across cost, performance, security, fault tolerance, and service limits — it is not a security-findings aggregator. Config (C) tracks resource configuration changes and compliance against rules, but does not centralize findings from GuardDuty/Inspector/Macie. CloudWatch (D) is metrics, logs, and alarms — not a security-finding aggregation service. The trap: Trusted Advisor has 'security' checks, but 'consolidated view of findings from GuardDuty/Inspector/Macie' is explicitly Security Hub's job.",
       "pattern": "Security service map: GuardDuty = threat detection, Inspector = vulnerability scanning, Macie = S3 data classification/PII, IAM Access Analyzer = unintended access paths. Security Hub = aggregator for all of the above. Trusted Advisor = best-practice scorecard, not a security aggregator.",
       "references": [
@@ -93,12 +93,12 @@
       "scenario": "A developer is confused about the AWS Shared Responsibility Model while configuring an Amazon RDS instance. They want to know exactly which of these tasks is AWS's responsibility, not theirs.",
       "question": "Under the Shared Responsibility Model, which task is AWS solely responsible for on an Amazon RDS database?",
       "choices": [
-        "Applying OS-level patches to the underlying host",
         "Choosing the database engine version to run",
-        "Configuring the database parameter group",
-        "Encrypting data at rest"
+        "Encrypting data at rest",
+        "Applying OS-level patches to the underlying host",
+        "Configuring the database parameter group"
       ],
-      "correct": 0,
+      "correct": 2,
       "explanation": "For RDS (a managed service), AWS patches the underlying OS and hypervisor — the customer does not have OS access. This is a key distinction from EC2, where OS patching is the customer's responsibility.\n\nChoosing the engine version (B) is the customer's choice — AWS provides engines and versions, but the customer selects and (to some extent) controls upgrade timing. Parameter group configuration (C) is explicitly the customer's job — AWS provides defaults and the customer tunes. Encryption at rest (D) is enabled by the customer (AWS provides the mechanism via KMS, but the customer must choose to enable it at DB creation and manage keys). The trap: 'encrypting data at rest' sounds like AWS does it automatically, but the customer enables/configures it — AWS only supplies the tools.",
       "pattern": "Shared Responsibility — AWS does 'security OF the cloud' (hardware, hypervisor, managed-service OS, physical security). Customer does 'security IN the cloud' (data, IAM, network config, guest OS on EC2, application security). For managed services (RDS, Lambda, DynamoDB), AWS handles more; for IaaS (EC2), customer handles more. Patching managed-service OS = AWS; patching EC2 guest OS = customer.",
       "references": [
@@ -121,11 +121,11 @@
       "question": "Which EC2 purchasing option provides the LOWEST cost for this workload?",
       "choices": [
         "On-Demand Instances",
+        "Savings Plans (Compute, 3-year)",
         "Reserved Instances (1-year, no upfront)",
-        "Spot Instances",
-        "Savings Plans (Compute, 3-year)"
+        "Spot Instances"
       ],
-      "correct": 2,
+      "correct": 3,
       "explanation": "Spot Instances offer up to 90% discount off On-Demand pricing for interruptible, fault-tolerant workloads. A weekly 4-hour job with checkpointing is textbook Spot.\n\nOn-Demand (A) is the most expensive option — no commitment, no discount. Reserved Instances (B) require a 1- or 3-year commitment for a specific instance family in a specific region — but the workload only runs 4 hours per week, so you'd pay for 168 hours × 52 weeks = 8,736 hours/year of capacity while using only 208 hours. RIs are for steady-state workloads. Savings Plans (D) also require a committed hourly spend — same problem as RIs for bursty weekly workloads. Spot wins because you only pay when running, at a deep discount, and the workload tolerates interruption.",
       "pattern": "EC2 purchasing-option decision tree: Fault-tolerant + interruptible → Spot (up to 90% off). Steady-state, predictable 24/7 → RI or Savings Plans (up to ~72%). Short-term, unpredictable, no interruption tolerance → On-Demand. Dedicated Hosts = licensing/compliance edge case. Trap: 'lowest cost' + 'fault-tolerant' = Spot almost every time.",
       "references": [
@@ -147,12 +147,12 @@
       "scenario": "A solutions architect needs to migrate 500 TB of data from an on-premises data center to Amazon S3. The available network link is 100 Mbps, and the migration must complete within 30 days.",
       "question": "Which AWS service is MOST appropriate?",
       "choices": [
+        "AWS Direct Connect with a 1 Gbps port",
         "AWS DataSync over the existing network link",
         "AWS Snowball Edge Storage Optimized",
-        "AWS Direct Connect with a 1 Gbps port",
         "AWS Storage Gateway (File Gateway)"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "At 100 Mbps, transferring 500 TB takes roughly 500 × 1024 × 1024 × 8 / 100 seconds ≈ 485 days — well over the 30-day window. Snowball Edge is a physical appliance shipped to the customer, loaded with data, and returned to AWS; 500 TB fits within a few Snowball Edge devices and arrives within days.\n\nDataSync (A) is network-based — same 100 Mbps bottleneck, won't fit. Direct Connect at 1 Gbps (C) would take ~48 days of continuous transfer AND provisioning Direct Connect itself typically takes weeks — won't meet the deadline. Storage Gateway (D) is for ongoing hybrid access patterns, not bulk one-time migration. The trap: Direct Connect sounds faster, but provisioning time plus math makes it fail the 30-day constraint.",
       "pattern": "Migration sizing rule of thumb: run the math. At 100 Mbps ≈ 1 TB/day (generous). At 1 Gbps ≈ 10 TB/day. If dataset ÷ throughput > deadline, you need Snow Family. Snowball Edge holds up to ~80 TB usable per device; Snowmobile (now discontinued for new orders) for exabyte-scale. DataSync = online transfer optimization; Snow = offline physical shipping.",
       "references": [
@@ -174,12 +174,12 @@
       "scenario": "A developer needs to decouple a web front-end from a back-end processing tier. The front-end will send thousands of messages per second that must be processed in order per user session, with exactly-once processing semantics.",
       "question": "Which service should they use?",
       "choices": [
-        "Amazon SQS Standard Queue",
         "Amazon SQS FIFO Queue",
-        "Amazon SNS Standard Topic",
-        "Amazon EventBridge"
+        "Amazon EventBridge",
+        "Amazon SQS Standard Queue",
+        "Amazon SNS Standard Topic"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "SQS FIFO queues provide ordered delivery within a message group (using MessageGroupId — perfect for 'in order per user session') and exactly-once processing (deduplication within a 5-minute window). FIFO queues support up to 3,000 messages/second with batching or 300 without — sufficient for 'thousands per second.'\n\nSQS Standard (A) provides at-least-once delivery and best-effort ordering only — messages can arrive out of order and be duplicated. SNS Standard (C) is pub/sub and is also at-least-once, not ordered, and not exactly-once. EventBridge (D) is an event bus for routing/filtering events between services — not optimized for per-session ordering with exactly-once semantics. The trap: SQS Standard scales to near-unlimited throughput, so it looks attractive, but it fails the 'in order' and 'exactly-once' requirements.",
       "pattern": "Messaging triad — SQS = queue (point-to-point, pull), SNS = pub/sub (fan-out, push), EventBridge = event bus (rules + routing). Standard vs FIFO — FIFO gives ordering + exactly-once but lower throughput. Keywords: 'order' + 'exactly-once' ⇒ FIFO. 'Fan-out to multiple subscribers' ⇒ SNS. 'Route events between SaaS/AWS services with filtering' ⇒ EventBridge.",
       "references": [
@@ -201,12 +201,12 @@
       "scenario": "A company runs a legacy Windows file share on-premises and wants to migrate to a fully managed AWS service that preserves SMB protocol compatibility, NTFS permissions, and Active Directory integration.",
       "question": "Which service BEST fits this use case?",
       "choices": [
+        "Amazon FSx for Lustre",
         "Amazon EFS",
-        "Amazon FSx for Windows File Server",
         "Amazon S3 with File Gateway",
-        "Amazon FSx for Lustre"
+        "Amazon FSx for Windows File Server"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "FSx for Windows File Server is a managed Windows-native file system that natively speaks SMB, enforces NTFS ACLs, and integrates with AWS Managed Microsoft AD or self-managed AD. It is the drop-in replacement for Windows file shares.\n\nEFS (A) is NFS-only — works for Linux, but not Windows SMB clients or NTFS ACLs. S3 + File Gateway (C) presents SMB/NFS to clients but is a hybrid gateway backed by S3 object storage — it does not preserve NTFS ACLs the way a native Windows file system does, and has different performance characteristics. FSx for Lustre (D) is for high-performance computing workloads (ML training, genomics) — not for general-purpose Windows file shares. The trap: File Gateway speaks SMB, but 'fully managed file system with NTFS + AD' is FSx for Windows.",
       "pattern": "Storage-service decision matrix — Block = EBS (single-AZ, attached to EC2) or EBS Multi-Attach. File = EFS (Linux/NFS), FSx for Windows (Windows/SMB + AD), FSx for Lustre (HPC), FSx for NetApp ONTAP (hybrid multi-protocol), FSx for OpenZFS. Object = S3. Hybrid = Storage Gateway (File/Volume/Tape). If the question says 'Windows + SMB + AD,' the answer is FSx for Windows File Server.",
       "references": [
@@ -228,12 +228,12 @@
       "scenario": "A company needs to run a container-based microservice but does not want to manage any servers or clusters. They want per-second billing and automatic scaling based on request volume.",
       "question": "Which compute option matches these requirements?",
       "choices": [
-        "Amazon ECS on EC2",
-        "Amazon EKS on EC2",
         "AWS Fargate",
+        "Amazon EKS on EC2",
+        "Amazon ECS on EC2",
         "Amazon EC2 Auto Scaling Group"
       ],
-      "correct": 2,
+      "correct": 0,
       "explanation": "AWS Fargate is the serverless compute engine for containers — it works with both ECS and EKS. No EC2 instances to manage, no cluster capacity planning. Billing is per-second based on vCPU and memory allocated to the task. Fargate scales automatically as tasks are launched.\n\nECS on EC2 (A) and EKS on EC2 (B) both require the customer to manage the EC2 cluster — capacity, scaling, patching. That's explicitly what the question rules out. EC2 Auto Scaling (D) is for raw EC2 instances, not containers, and still requires server management. The trap: candidates confuse 'ECS' and 'Fargate' — ECS is the orchestrator, Fargate is a compute-launch-type for ECS/EKS. 'Container + no servers' = Fargate.",
       "pattern": "Container options ladder — ECS on EC2 (you manage cluster), EKS on EC2 (Kubernetes, you manage cluster), Fargate (serverless, AWS manages everything). Trigger phrase: 'no servers to manage' or 'serverless containers' ⇒ Fargate. Kubernetes-specific features mentioned ⇒ EKS. Simpler orchestration ⇒ ECS.",
       "references": [
@@ -282,12 +282,12 @@
       "scenario": "A startup's engineering manager is reviewing AWS Support plans. They need 24/7 phone support, a Technical Account Manager (TAM), and guidance on well-architected reviews for production workloads.",
       "question": "Which support plan meets ALL of these requirements?",
       "choices": [
-        "AWS Basic Support",
         "AWS Developer Support",
-        "AWS Business Support",
-        "AWS Enterprise Support"
+        "AWS Basic Support",
+        "AWS Enterprise Support",
+        "AWS Business Support"
       ],
-      "correct": 3,
+      "correct": 2,
       "explanation": "Only Enterprise Support (and Enterprise On-Ramp, to a limited degree) includes a dedicated TAM. Enterprise Support also includes 24/7 phone/chat/email, well-architected reviews, operational reviews, and concierge billing assistance.\n\nBasic (A) includes only documentation and community forums — no phone support, no TAM. Developer (B) is business-hours email access — no phone, no TAM. Business (C) includes 24/7 phone/chat/email but does NOT include a full TAM (Business has 'access to' some proactive guidance via the AWS Trusted Advisor API, but not a dedicated TAM). Enterprise On-Ramp includes a pool of TAMs (not dedicated). The trap: Business Support has 24/7 phone — tempting — but the TAM requirement eliminates everything below Enterprise.",
       "pattern": "Support plan ladder (memorize features that appear on exam): Basic (free, docs/forums), Developer (business hours email, $29+), Business (24/7 phone, Trusted Advisor full, $100+), Enterprise On-Ramp (TAM pool, $5,500+), Enterprise (dedicated TAM, well-architected reviews, 15-min critical response, $15,000+). Trigger 'dedicated TAM' ⇒ Enterprise.",
       "references": [
@@ -304,12 +304,12 @@
       "scenario": "An application serves static website assets (HTML, CSS, JS, images) to users globally. The team wants minimum latency, lowest possible cost, and protection against common web exploits like SQL injection.",
       "question": "Which combination is MOST appropriate?",
       "choices": [
-        "Amazon S3 + Amazon CloudFront + AWS WAF",
-        "Amazon EC2 behind an Application Load Balancer + AWS WAF",
         "Amazon S3 + Amazon API Gateway + AWS Shield",
-        "Amazon Lightsail + Route 53"
+        "Amazon Lightsail + Route 53",
+        "Amazon S3 + Amazon CloudFront + AWS WAF",
+        "Amazon EC2 behind an Application Load Balancer + AWS WAF"
       ],
-      "correct": 0,
+      "correct": 2,
       "explanation": "S3 hosts static assets cheaply. CloudFront caches at 600+ edge locations globally, reducing latency and origin load (and often costing less than serving from S3 directly due to lower data transfer pricing). WAF attaches to CloudFront and blocks SQL injection, XSS, and other OWASP-top-10 attacks at the edge.\n\nEC2 + ALB (B) is expensive and overkill for static content — you're paying for compute 24/7 to serve files S3 serves for cents. S3 + API Gateway (C) misuses API Gateway (which is for REST/HTTP APIs, not static asset delivery) — and Shield Standard is included free on all AWS accounts but does NOT protect against SQL injection (Shield = DDoS, WAF = application-layer attacks). Lightsail (D) is a simplified hosting bundle but no edge caching or WAF. The trap: Shield vs WAF — Shield = DDoS (network/transport), WAF = application-layer exploits (SQL injection, XSS).",
       "pattern": "Static site pattern: S3 (origin) → CloudFront (edge cache + HTTPS) → WAF (app-layer filtering) → Shield (DDoS, included). Global DNS = Route 53. For dynamic APIs, swap S3 for API Gateway/Lambda or ALB+ECS. Shield Standard is automatic + free; Shield Advanced = $3,000/month for large-scale DDoS response team.",
       "references": [
@@ -331,12 +331,12 @@
       "scenario": "An IAM user needs to be granted temporary access to an S3 bucket in another AWS account. The access should expire after 1 hour and should NOT require creating a new IAM user in the target account.",
       "question": "What is the MOST appropriate mechanism?",
       "choices": [
-        "Create an IAM user in the target account with a 1-hour password expiration",
         "Use AWS STS to assume an IAM role in the target account",
-        "Share the root user credentials of the target account",
-        "Generate a long-lived IAM access key and rotate manually after 1 hour"
+        "Create an IAM user in the target account with a 1-hour password expiration",
+        "Generate a long-lived IAM access key and rotate manually after 1 hour",
+        "Share the root user credentials of the target account"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "Cross-account access with temporary credentials is the textbook use case for IAM roles and AWS STS (Security Token Service). The target account creates a role with a trust policy allowing the source account to assume it; the source user calls sts:AssumeRole to receive temporary credentials (default 1 hour, configurable up to 12 hours).\n\nOption A creates a permanent user — violates 'no new user in target account' and uses long-lived credentials. Option C is a catastrophic security violation — root credentials should never be shared or even used routinely. Option D uses long-lived access keys with manual rotation — fragile, error-prone, and not temporary in the programmatic sense (STS issues credentials that actually expire). The trap: password expiration (option A) and manual rotation (option D) sound 'temporary,' but they're workarounds; STS assume-role is the native mechanism.",
       "pattern": "Cross-account access pattern: role in target account with trust policy + sts:AssumeRole from source. Benefits: no long-lived keys, automatic expiration, auditable via CloudTrail. Related concept: IAM Identity Center (formerly SSO) for human users, resource-based policies (like S3 bucket policies) for resource-level sharing. Never share root credentials — ever.",
       "references": [
@@ -358,12 +358,12 @@
       "scenario": "A company runs a PostgreSQL database with unpredictable usage — some days it's idle, other days it's hit with sudden large workloads. They want a managed database that automatically scales capacity and pauses when idle to save cost.",
       "question": "Which database service is the BEST fit?",
       "choices": [
-        "Amazon RDS for PostgreSQL (single instance)",
-        "Amazon RDS for PostgreSQL with a read replica",
         "Amazon Aurora Serverless v2 (PostgreSQL-compatible)",
-        "Amazon DynamoDB with on-demand capacity"
+        "Amazon RDS for PostgreSQL with a read replica",
+        "Amazon DynamoDB with on-demand capacity",
+        "Amazon RDS for PostgreSQL (single instance)"
       ],
-      "correct": 2,
+      "correct": 0,
       "explanation": "Aurora Serverless v2 scales capacity up and down in fine-grained ACU (Aurora Capacity Unit) increments based on load, and can scale to zero when idle (when configured). It's PostgreSQL-compatible, so existing Postgres code works. This is precisely the bursty + idle pattern Aurora Serverless targets.\n\nRDS single instance (A) has fixed capacity — doesn't scale automatically, doesn't pause. RDS with a read replica (B) offloads reads but still has fixed primary capacity. DynamoDB on-demand (D) is a NoSQL key-value/document store — not PostgreSQL-compatible, and the application presumably uses relational SQL. The trap: DynamoDB has the right billing model (on-demand), but wrong data model (NoSQL, not PostgreSQL).",
       "pattern": "Relational options on AWS — RDS (provisioned, MySQL/Postgres/MariaDB/Oracle/SQL Server/Db2), Aurora (provisioned, MySQL/Postgres compatible, AWS-engineered, faster + cheaper than RDS for same workload), Aurora Serverless v2 (auto-scale capacity). NoSQL — DynamoDB (key-value/document), DocumentDB (MongoDB-compatible), Keyspaces (Cassandra), Neptune (graph). 'Bursty Postgres' ⇒ Aurora Serverless v2.",
       "references": [
@@ -386,11 +386,11 @@
       "question": "Which cloud concept MOST directly resolves this inefficiency?",
       "choices": [
         "High availability",
-        "Elasticity",
         "Fault tolerance",
+        "Elasticity",
         "Global reach"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "Elasticity is the ability to scale resources out and in to match demand — the cloud capability that eliminates the need to provision for peak. You pay for what you use, scale up during peaks, scale down off-peak.\n\nHigh availability (A) is about uptime — keeping the system available despite failures. Fault tolerance (C) is about continuing to operate during component failure (a superset-ish concept). Global reach (D) is the ability to deploy in multiple regions worldwide. All are legitimate cloud benefits, but the specific 10x-then-drops pattern is answered by elasticity. The trap: 'scalability' and 'elasticity' are often used interchangeably in everyday speech, but on the exam 'elasticity' specifically means scale in both directions in response to demand.",
       "pattern": "Cloud concepts vocabulary — Elasticity = scale out/in dynamically with demand. Scalability = ability to handle growth (could be vertical/horizontal, not necessarily automatic). High availability = uptime (typically via multi-AZ). Fault tolerance = continues operating despite failure (typically via redundancy + multi-region). Agility = speed of provisioning. Durability = data not lost (S3 = 11 nines).",
       "references": [
@@ -412,12 +412,12 @@
       "scenario": "An application must invoke custom business logic in response to every object upload to an S3 bucket. The logic runs in milliseconds and must scale automatically with upload volume. The team does not want to manage servers.",
       "question": "Which service is MOST appropriate for the compute tier?",
       "choices": [
-        "Amazon EC2 Auto Scaling behind an Application Load Balancer",
         "AWS Lambda triggered by S3 event notifications",
-        "Amazon ECS on EC2 with step scaling",
-        "AWS Batch on a managed compute environment"
+        "AWS Batch on a managed compute environment",
+        "Amazon EC2 Auto Scaling behind an Application Load Balancer",
+        "Amazon ECS on EC2 with step scaling"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "Lambda is AWS's serverless compute — functions run in response to events, scale automatically from zero to thousands of concurrent executions, bill per millisecond, and require no server management. S3 has native event notifications that invoke Lambda on object creation.\n\nEC2 Auto Scaling + ALB (A) requires managing instances, scaling policies, and an ALB — overkill and not aligned with 'no servers.' ECS on EC2 (C) also requires managing a cluster. Batch (D) is for long-running batch jobs (hours to days) — not millisecond event processing. The trap: Batch sounds like the word 'batch processing' but AWS Batch is specifically for queued, long-running compute jobs, not per-event execution.",
       "pattern": "Serverless compute triggers: S3 event → Lambda, DynamoDB Stream → Lambda, API Gateway request → Lambda, EventBridge rule → Lambda, SNS/SQS → Lambda. Lambda limits: 15-min max runtime, 10 GB memory max, ephemeral /tmp up to 10 GB. Longer workloads ⇒ Fargate tasks, ECS, or Batch.",
       "references": [
@@ -439,12 +439,12 @@
       "scenario": "A company's AWS bill jumped 40% unexpectedly last month. Finance wants to identify which service, account, and tag drove the increase, and to set up automated alerts when spend exceeds a threshold.",
       "question": "Which two services together BEST address these needs? (Choose the option listing both.)",
       "choices": [
-        "AWS Trusted Advisor and AWS CloudTrail",
-        "AWS Cost Explorer and AWS Budgets",
+        "AWS Cost and Usage Report (CUR) and AWS Control Tower",
         "AWS Config and Amazon CloudWatch",
-        "AWS Cost and Usage Report (CUR) and AWS Control Tower"
+        "AWS Cost Explorer and AWS Budgets",
+        "AWS Trusted Advisor and AWS CloudTrail"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "Cost Explorer provides visual spend analysis with filters by service, account, tag, region, etc., including anomaly detection. AWS Budgets lets you define thresholds and send alerts (via SNS/email) when spend is forecast to exceed — or has exceeded — those thresholds. Together, they cover 'what drove the increase' and 'alert me next time.'\n\nTrusted Advisor (A) gives cost-optimization recommendations but does not produce per-service/tag spend analytics; CloudTrail is API audit logging. Config (C) tracks resource configuration compliance; CloudWatch is metrics/logs — neither is billing-specific. CUR (D) is a granular billing data export (useful for deep analysis in Athena/QuickSight) but doesn't alert on its own; Control Tower is for landing zones, not billing analysis. The trap: CUR is tempting because it's 'cost' in the name, but it's a raw data feed, not an analysis/alerting tool.",
       "pattern": "Cost-management toolkit: Cost Explorer (visual analytics, forecasts, anomaly detection), AWS Budgets (threshold-based alerts: cost, usage, RI coverage), Cost & Usage Report (raw CSV/Parquet feed for BI tools), Savings Plans/RI recommendations (inside Cost Explorer), AWS Billing Conductor (chargeback to business units), Compute Optimizer (right-sizing recommendations).",
       "references": [
@@ -466,12 +466,12 @@
       "scenario": "A developer finds an S3 bucket that accidentally allows public READ access. They need to prevent any future S3 bucket in the account from being made public, regardless of individual bucket policies.",
       "question": "Which feature should they enable?",
       "choices": [
+        "S3 Versioning",
         "S3 Object Lock",
-        "S3 Block Public Access at the account level",
         "AWS WAF rule blocking public IPs",
-        "S3 Versioning"
+        "S3 Block Public Access at the account level"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "S3 Block Public Access can be enabled at the account level (as well as per-bucket) and, when enabled, overrides any bucket policy or ACL that would grant public access. This is the account-wide guardrail for preventing accidental public exposure.\n\nObject Lock (A) prevents objects from being deleted or overwritten — compliance/WORM feature, unrelated to public access. WAF (C) filters HTTP requests to CloudFront/ALB/API Gateway — not S3 bucket-policy-level controls. Versioning (D) keeps object history — helps with recovery, not public access. The trap: candidates sometimes pick Object Lock because it sounds like 'locking down,' but it's about data immutability, not access.",
       "pattern": "S3 security layers: bucket policy (resource policy), ACLs (legacy, mostly disabled), IAM policies (identity policies), Block Public Access (account-wide and per-bucket override), pre-signed URLs (time-limited access), VPC endpoints (private network access). Always enable Block Public Access at account level unless you have an explicit public-content use case.",
       "references": [
@@ -488,12 +488,12 @@
       "scenario": "A gaming company needs a database that handles millions of user profile reads per second with single-digit millisecond latency globally. The data model is simple key-value lookups.",
       "question": "Which database service is the BEST fit?",
       "choices": [
-        "Amazon RDS for MySQL with read replicas in multiple regions",
-        "Amazon DynamoDB with global tables",
         "Amazon Redshift",
-        "Amazon Aurora MySQL with cross-region read replicas"
+        "Amazon Aurora MySQL with cross-region read replicas",
+        "Amazon DynamoDB with global tables",
+        "Amazon RDS for MySQL with read replicas in multiple regions"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "DynamoDB is a NoSQL key-value store designed for millisecond latency at any scale. Global tables replicate data across regions with multi-active (read/write) semantics, so users worldwide get local-region latency. Perfectly matches 'millions of reads per second, globally, single-digit ms, key-value.'\n\nRDS MySQL (A) and Aurora MySQL (D) are relational — great for complex queries, but not optimized for millions of simple key-value reads per second; cross-region replicas introduce replication lag and read-only secondaries. Redshift (C) is a data warehouse for analytical OLAP queries, not low-latency OLTP key-value lookups — wildly wrong service for this workload.",
       "pattern": "Database selection by access pattern: OLTP relational queries ⇒ RDS/Aurora. High-throughput simple key-value ⇒ DynamoDB. Analytical columnar queries ⇒ Redshift. In-memory caching ⇒ ElastiCache (Redis/Memcached) or DynamoDB Accelerator (DAX). Multi-region active-active ⇒ DynamoDB Global Tables or Aurora Global Database (for SQL). Gaming leaderboards / session state ⇒ DynamoDB or ElastiCache.",
       "references": [
@@ -510,10 +510,10 @@
       "scenario": "A team is debating whether to deploy across multiple Availability Zones or multiple Regions. They want to understand the difference in disaster recovery capability.",
       "question": "Which statement is TRUE about AZs and Regions?",
       "choices": [
-        "AZs within a Region are in the same data center building, so multi-AZ protects against hardware failure but not disasters affecting the Region",
-        "AZs within a Region are physically separated data centers connected by low-latency links, and Regions are fully independent geographic areas providing protection against Region-wide disasters",
-        "All AWS services are automatically replicated across all Regions by default",
-        "Multi-Region deployment is required for high availability; multi-AZ alone is not considered highly available"
+        "Multi-Region deployment is required for high availability; multi-AZ alone is not considered highly available because AZs share underlying power infrastructure, network connectivity, and cooling systems within the same metropolitan area, exposing them to common failure modes",
+        "AZs within a Region are physically separated data centers connected by low-latency links, and Regions are fully independent geographic areas providing protection against Region-wide disasters; multi-AZ deployments protect against single-data-center failures while multi-Region deployments protect against regional outages",
+        "AZs within a Region are in the same data center building so multi-AZ protects against hardware failure but not building-wide disasters affecting the Region; for true geographic isolation, customers must replicate to a different Region or use AWS Outposts in a different building",
+        "All AWS services are automatically replicated across all Regions by default; this multi-region replication is the foundation of AWS's global high-availability model and applies to all services unless the customer explicitly disables the replication via per-service configuration in the AWS console"
       ],
       "correct": 1,
       "explanation": "AZs are distinct data centers (one or more) physically separated within a metropolitan area but interconnected by low-latency, high-bandwidth private fiber. Regions are independent geographic areas (typically 100+ miles apart) — a Region-wide disaster (rare) is mitigated by multi-Region.\n\nOption A is wrong — AZs are physically separated, not in the same building. Option C is wrong — services are NOT automatically multi-Region; replication is opt-in (e.g., S3 Cross-Region Replication, DynamoDB Global Tables, Aurora Global Database). Option D is wrong — multi-AZ is the standard baseline for high availability (RDS Multi-AZ, Multi-AZ Auto Scaling Groups are 'highly available' designations); multi-Region is for DR, not a requirement for HA. The trap: option D sounds rigorous, but AWS's own definitions consider multi-AZ to qualify as HA.",
@@ -537,12 +537,12 @@
       "scenario": "An auditor requests a complete record of every API call made by every user and service in an AWS account for the past 90 days, including parameters and source IP addresses.",
       "question": "Which AWS service provides this?",
       "choices": [
-        "Amazon CloudWatch Logs",
         "AWS CloudTrail",
+        "VPC Flow Logs",
         "AWS Config",
-        "VPC Flow Logs"
+        "Amazon CloudWatch Logs"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "CloudTrail records every AWS API call (who, when, what action, what parameters, source IP, success/failure) across management events and, optionally, data events. This is the audit trail for AWS activity and is the go-to answer for 'who did what in my AWS account.' CloudTrail keeps 90 days of management events free; longer retention requires an S3 trail.\n\nCloudWatch Logs (A) stores application and system logs (and can receive CloudTrail logs) but is not the native recorder of AWS API calls. Config (C) records resource configuration state changes over time (e.g., 'this security group was modified at this time') but not every API call — it's adjacent but not identical. VPC Flow Logs (D) captures network traffic metadata (src/dst IPs, ports, accept/reject), not API calls. The trap: Config vs CloudTrail — Config = resource state snapshots + changes, CloudTrail = API call audit log.",
       "pattern": "Audit/observability triad: CloudTrail = WHO did WHAT via API (source IP, parameters). Config = resource CONFIGURATION STATE over time + compliance rules. CloudWatch = METRICS + LOGS + ALARMS + dashboards (health + performance). VPC Flow Logs = network traffic metadata. Guardrails on top: GuardDuty analyzes CloudTrail + VPC Flow Logs + DNS for threats.",
       "references": [
@@ -559,12 +559,12 @@
       "scenario": "A company runs a web application on EC2 instances in a private subnet. The instances need to download OS patches and software updates from the internet without being exposed to inbound internet traffic.",
       "question": "Which architecture is correct?",
       "choices": [
-        "Attach a public Elastic IP to each EC2 instance and allow outbound-only in the security group",
         "Route traffic through a NAT Gateway in a public subnet",
         "Attach an Internet Gateway to the private subnet's route table",
-        "Use a VPN connection to a software-update server"
+        "Use a VPN connection to a software-update server",
+        "Attach a public Elastic IP to each EC2 instance and allow outbound-only in the security group"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "A NAT Gateway sits in a public subnet and allows instances in private subnets to initiate outbound connections to the internet (for patches, updates, API calls) while blocking unsolicited inbound connections. This is the canonical 'private subnet with outbound internet' pattern.\n\nOption A would expose instances with public IPs — defeats the 'private subnet' goal. Option C is a misunderstanding — an Internet Gateway is attached to a VPC, not a subnet, and merely 'attaching IGW to a private subnet's route table' would make the subnet public (it would no longer be private by definition). Option D (VPN) is over-engineered for fetching public software updates. The trap: option A sounds plausible if you think 'outbound-only' equals private, but a public IP + IGW route means the instance can also be reached from the internet.",
       "pattern": "VPC outbound patterns: public subnet = route 0.0.0.0/0 → IGW. Private subnet with internet = route 0.0.0.0/0 → NAT Gateway (in public subnet). NAT Gateway is managed/HA within an AZ (deploy one per AZ for AZ-level HA). NAT Instance is the self-managed legacy alternative. Egress-only Internet Gateway is the IPv6 equivalent of a NAT Gateway. For private access to AWS services without internet: VPC endpoints (Gateway for S3/DynamoDB, Interface for others).",
       "references": [
@@ -581,12 +581,12 @@
       "scenario": "An application stores user-uploaded images in S3. 95% of accesses happen in the first 30 days. After 90 days, data is accessed at most once a year but must be retrievable within minutes. After 3 years, data must be retained for compliance but can be retrieved within 12 hours.",
       "question": "Which S3 lifecycle configuration minimizes cost while meeting retrieval-time requirements?",
       "choices": [
-        "Standard → Standard-IA at day 30 → Glacier Instant Retrieval at day 90 → Glacier Deep Archive at day 1095",
-        "Standard → Glacier Flexible Retrieval at day 30 → Glacier Deep Archive at day 90",
         "Standard → One Zone-IA at day 30 → Glacier Deep Archive at day 90",
-        "Standard → Intelligent-Tiering at day 30 — no further transitions needed"
+        "Standard → Intelligent-Tiering at day 30 — no further transitions needed",
+        "Standard → Standard-IA at day 30 → Glacier Instant Retrieval at day 90 → Glacier Deep Archive at day 1095",
+        "Standard → Glacier Flexible Retrieval at day 30 → Glacier Deep Archive at day 90"
       ],
-      "correct": 0,
+      "correct": 2,
       "explanation": "Option A aligns to the access pattern: Standard (0-30 days, hot reads), Standard-IA (30-90 days, lower cost for infrequent access with millisecond retrieval), Glacier Instant Retrieval (90 days-3 years, 'at most once a year, retrievable in minutes' = GIR's millisecond retrieval at archive prices), Glacier Deep Archive (3 years+, 12-hour retrieval tolerable).\n\nOption B skips to Glacier Flexible at day 30 — Flexible Retrieval needs minutes-to-hours for standard retrieval, so 'retrievable within minutes' for year-1 data would require expedited retrieval; also, the 30-90 day window still sees some access, and Standard-IA is cheaper than Glacier-tier for that pattern. Option C puts data in One Zone-IA (loss of AZ = loss of data) — bad for user uploads, and skips Glacier Instant Retrieval despite the 'retrievable in minutes' constraint. Option D uses Intelligent-Tiering but doesn't move to Deep Archive — Intelligent-Tiering has archive tiers, but the question specifies deterministic tiering over time. The trap: Glacier Flexible Retrieval vs Instant Retrieval — IR = millisecond, FR = minutes (expedited) / hours (standard), DA = hours.",
       "pattern": "S3 storage classes by retrieval latency + cost: Standard (ms, highest $), Standard-IA (ms, lower $ + retrieval fee), Intelligent-Tiering (auto), One Zone-IA (ms, single AZ, cheapest non-archive), Glacier Instant Retrieval (ms, archive $), Glacier Flexible Retrieval (min-hours), Glacier Deep Archive (12-48 hours, cheapest). Rule: 'retrievable in minutes but accessed rarely' ⇒ Glacier Instant Retrieval.",
       "references": [
@@ -608,12 +608,12 @@
       "scenario": "A development team argues about which AWS Well-Architected pillar to prioritize. The CFO insists on reducing waste and avoiding unused resources. The CTO wants to ensure the system keeps running through failures. The security officer wants stronger access controls.",
       "question": "Which pillar BEST addresses the CFO's concern?",
       "choices": [
-        "Performance Efficiency",
         "Cost Optimization",
         "Operational Excellence",
-        "Sustainability"
+        "Sustainability",
+        "Performance Efficiency"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "Cost Optimization is the pillar about delivering business value at the lowest price point — right-sizing, eliminating unused resources, using managed services, matching supply with demand. 'Reducing waste and avoiding unused resources' is its language.\n\nPerformance Efficiency (A) is about using compute resources efficiently — adjacent but focused on technical fit, not spend. Operational Excellence (C) covers running and monitoring. Sustainability (D) is environmental impact (energy efficiency, for planet, not just budget). The trap: Sustainability overlaps with waste reduction, but 'avoiding unused resources' + CFO framing is Cost Optimization.",
       "pattern": "Well-Architected pillar quick-match: Operational Excellence = run/monitor/improve. Security = protect data/systems. Reliability = recover + availability. Performance Efficiency = right-sized resources. Cost Optimization = maximize value, minimize spend. Sustainability = minimize environmental impact. Keywords: 'waste'/'unused resources'/'budget' ⇒ Cost Optimization. 'planet'/'carbon'/'energy' ⇒ Sustainability.",
       "references": [
@@ -630,10 +630,10 @@
       "scenario": "A company wants to deploy an application with components that can fail independently without cascading. They want a principle to guide their architecture.",
       "question": "Which AWS design principle BEST fits this requirement?",
       "choices": [
-        "Vertical scaling for simplicity",
-        "Loose coupling via message queues or event-driven communication",
         "Monolithic deployment to minimize surface area",
-        "Colocating all tiers on a single instance"
+        "Loose coupling via message queues or event-driven communication",
+        "Colocating all tiers on a single instance",
+        "Vertical scaling for simplicity"
       ],
       "correct": 1,
       "explanation": "Loose coupling is a foundational cloud principle: components communicate through well-defined interfaces (SQS queues, SNS topics, EventBridge, APIs) so failure or slowness in one doesn't propagate. Classic pattern: web tier writes to SQS, back-end processes at its own pace; either side can fail without taking the other down.\n\nVertical scaling (A) makes a single server bigger — opposite of the distributed pattern. Monolithic deployment (C) tightly couples components. Colocation (D) is maximum coupling. The trap: vertical scaling sounds 'more resilient' because one big server feels sturdy, but scaling up doesn't prevent cascading failures — it just concentrates risk.",
@@ -652,12 +652,12 @@
       "scenario": "A small team is used to planning server capacity 18 months in advance. In AWS they're told they can 'stop guessing capacity.' They want to understand how this works in practice.",
       "question": "Which AWS capability BEST enables 'stop guessing capacity'?",
       "choices": [
-        "Reserved Instances, which lock in capacity for 1 or 3 years",
         "AWS Auto Scaling, which adds or removes resources based on real-time demand",
         "AWS Trusted Advisor, which warns about over-provisioning",
+        "Reserved Instances, which lock in capacity for 1 or 3 years",
         "AWS Budgets, which alerts on unexpected spend"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "AWS Auto Scaling (for EC2, ECS, DynamoDB, Aurora, etc.) scales capacity in and out automatically based on real demand signals. Instead of predicting demand, you react to it. That's the operational embodiment of 'stop guessing capacity.'\n\nReserved Instances (A) require you to GUESS capacity — 1 or 3 year commitment. Trusted Advisor (C) recommends best practices but doesn't scale anything. Budgets (D) is cost monitoring. The trap: RIs sound capacity-related, but they're a commitment tool, not an elastic scaling tool.",
       "pattern": "Six cloud advantages: trade CapEx for OpEx, economies of scale, **stop guessing capacity** (via elasticity + Auto Scaling), speed/agility, stop running data centers, go global in minutes. Auto Scaling family: EC2 ASG + Application Auto Scaling (ECS, DynamoDB, Aurora RR) + predictive scaling.",
       "references": [
@@ -679,12 +679,12 @@
       "scenario": "A CTO explains cloud service models to a non-technical board. Three tiers: one where the customer manages the application only, one where the customer manages the OS and above, and one where the customer manages nothing except configuration.",
       "question": "Which mapping is correct?",
       "choices": [
-        "IaaS = manage only configuration; PaaS = manage OS and above; SaaS = manage application only",
-        "IaaS = manage OS and above; PaaS = manage application only; SaaS = manage only configuration",
         "IaaS = manage application only; PaaS = manage only configuration; SaaS = manage OS and above",
-        "IaaS, PaaS, and SaaS all require managing the OS"
+        "IaaS, PaaS, and SaaS all require managing the OS",
+        "IaaS = manage only configuration; PaaS = manage OS and above; SaaS = manage application only",
+        "IaaS = manage OS and above; PaaS = manage application only; SaaS = manage only configuration"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "IaaS (Infrastructure as a Service) — customer manages guest OS, middleware, runtime, data, and application. AWS example: EC2. PaaS (Platform as a Service) — customer manages only the application and data; provider handles OS, runtime, middleware. AWS example: Elastic Beanstalk, Lambda (more extreme PaaS). SaaS (Software as a Service) — customer uses the application; provider handles everything. AWS example: Amazon WorkMail, WorkDocs; external example: Salesforce.\n\nMnemonic: the further up the stack the service model, the less the customer manages. IaaS = most work, most control. SaaS = least work, least control. PaaS in the middle.",
       "pattern": "Service model stack (customer responsibility shrinks as you go up): IaaS (EC2) → CaaS (Fargate) → PaaS (Beanstalk, App Runner, Lambda) → SaaS (Chime, WorkMail). Each step up = less OS/runtime management, less flexibility. Shared responsibility shifts accordingly.",
       "references": [
@@ -701,10 +701,10 @@
       "scenario": "A company evaluates three deployment models: fully on AWS, fully on-premises, and a model where some workloads stay in their data center while others run in AWS with connectivity between the two.",
       "question": "What is the third model called?",
       "choices": [
-        "Multi-cloud",
-        "Hybrid cloud",
         "Private cloud",
-        "Community cloud"
+        "Hybrid cloud",
+        "Community cloud",
+        "Multi-cloud"
       ],
       "correct": 1,
       "explanation": "Hybrid cloud combines on-premises (or private cloud) with public cloud, connected via Direct Connect or Site-to-Site VPN. Enterprises use it to keep sensitive or latency-critical workloads on-prem while running new ones cloud-native.\n\nMulti-cloud (A) means two or more public clouds (AWS + Azure) — not on-prem + one cloud. Private cloud (C) is all-on-premises or dedicated single-tenant infra. Community cloud (D) is shared infra among organizations with common requirements (e.g., government agencies) — rare in practice.",
@@ -724,11 +724,11 @@
       "question": "Which cloud benefit does this BEST represent?",
       "choices": [
         "Elasticity",
-        "Durability",
         "Agility",
+        "Durability",
         "Fault tolerance"
       ],
-      "correct": 2,
+      "correct": 1,
       "explanation": "Agility (also called 'speed and agility') is the benefit describing how quickly new resources and environments can be provisioned — minutes vs months. It enables cheap experimentation: spin up, test, tear down.\n\nElasticity (A) is automatic scale up/down with demand — about runtime resource adjustment, not provisioning new environments. Durability (B) is data not being lost over time (S3 = 11 nines). Fault tolerance (D) is continuing to operate despite failures. The trap: elasticity and agility both involve speed, but elasticity = runtime scaling; agility = provisioning speed and experimentation.",
       "pattern": "Cloud-benefit vocabulary: Agility = provisioning speed + experimentation. Elasticity = auto scale with demand. Scalability = architectural growth capacity. High availability = uptime. Durability = data not lost. Fault tolerance = operates through failure. Memorize the keyword map — CLF tests it constantly.",
       "references": [
@@ -745,12 +745,12 @@
       "scenario": "A finance team compares AWS to their previous data center. On-prem required large upfront hardware purchases. AWS lets them pay only for what they use each month, with no long-term commitments required.",
       "question": "Which cloud benefit does this describe?",
       "choices": [
-        "Go global in minutes",
         "Trade capital expense for variable expense",
-        "Economies of scale",
-        "Increased speed and agility"
+        "Go global in minutes",
+        "Increased speed and agility",
+        "Economies of scale"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "Moving from capital expense (upfront hardware purchases) to variable/operating expense (pay-per-use, no upfront) is one of the six foundational cloud benefits. The CFO story: don't guess and buy hardware — rent exactly what you use.\n\nGo global in minutes (A) is about multi-region deployment speed. Economies of scale (C) is AWS passing lower per-unit costs to customers because of its massive scale. Speed and agility (D) is provisioning velocity. All are real cloud benefits, but 'pay only for what you use + no upfront' is specifically the CapEx-to-OpEx benefit.",
       "pattern": "Six advantages of cloud (memorize — CLF favorite): (1) Trade CapEx for variable expense. (2) Benefit from economies of scale. (3) Stop guessing capacity. (4) Increase speed and agility. (5) Stop spending on running data centers. (6) Go global in minutes.",
       "references": [
@@ -767,10 +767,10 @@
       "scenario": "A security engineer wants an application running on an EC2 instance to access S3 WITHOUT embedding long-lived AWS credentials on the instance.",
       "question": "What is the correct mechanism?",
       "choices": [
-        "Store access keys in an environment variable on the EC2 instance",
-        "Attach an IAM role to the EC2 instance via an instance profile",
         "Create an IAM user for the EC2 instance and authenticate as that user",
-        "Use the AWS root account credentials for the EC2 instance"
+        "Attach an IAM role to the EC2 instance via an instance profile",
+        "Use the AWS root account credentials for the EC2 instance",
+        "Store access keys in an environment variable on the EC2 instance"
       ],
       "correct": 1,
       "explanation": "IAM roles attached to EC2 (via instance profile) provide temporary, automatically-rotated credentials delivered through the instance metadata service (IMDS). The SDK and CLI retrieve them transparently. No keys on disk, no rotation to manage, no leakage from embedded secrets.\n\nOption A is the classic anti-pattern — keys leak via logs, snapshots, compromised hosts. Option C (IAM user per instance) means long-lived credentials and operational misery. Option D is a catastrophic security violation — root should never be used routinely. The trap: IAM users feel like 'the identity for machines,' but for AWS workloads, **roles** are the mechanism.",
@@ -790,11 +790,11 @@
       "question": "Which service provides on-demand access to these AWS compliance reports?",
       "choices": [
         "AWS Trusted Advisor",
-        "AWS Artifact",
         "AWS Audit Manager",
-        "AWS Config"
+        "AWS Config",
+        "AWS Artifact"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "AWS Artifact is the no-cost, self-service portal for downloading AWS's compliance reports (SOC, ISO, PCI DSS, FedRAMP, IRAP, etc.) and agreements (BAA, GDPR DPA). It's where auditors and compliance teams get the current attestation documents.\n\nTrusted Advisor (A) gives best-practice recommendations, not compliance documents. Audit Manager (C) helps the CUSTOMER collect evidence for THEIR audit against frameworks (PCI, HIPAA, SOC 2) — it automates evidence collection from AWS resources but doesn't provide AWS's own reports. Config (D) tracks resource configuration compliance against YOUR rules. The trap: Audit Manager sounds like 'audit reports,' but it builds YOUR audit package, not AWS's.",
       "pattern": "Compliance toolkit: Artifact = AWS's own compliance reports (download SOC/ISO/PCI). Audit Manager = automate YOUR audit evidence against PCI/HIPAA/SOC 2 frameworks. Config = resource config compliance against your rules. Security Hub = consolidated findings. Trusted Advisor = best-practice checks. Two different things: AWS's compliance reports vs. your compliance posture.",
       "references": [
@@ -811,10 +811,10 @@
       "scenario": "A developer's laptop is compromised. The developer had programmatic access to AWS via IAM user access keys. The security team needs to minimize blast radius immediately.",
       "question": "Which action is MOST effective as an immediate response?",
       "choices": [
-        "Change the AWS root account password",
-        "Deactivate and delete the compromised IAM user's access keys, and audit CloudTrail for suspicious activity",
-        "Enable MFA on the root account",
-        "Terminate all EC2 instances in the account"
+        "Enable MFA on the root account immediately; root MFA prevents the compromised access keys from being used for sensitive root-level operations because IAM access keys cannot bypass MFA controls when the account-level MFA enforcement flag is set",
+        "Deactivate and delete the compromised IAM user's access keys, audit CloudTrail for suspicious activity during the exposure window, rotate any secrets that may have been accessed, and review the IAM user's permissions for unintended privilege creep before re-issuing new credentials",
+        "Terminate all EC2 instances in the account; instance termination contains the breach by removing any running compute that the compromised credentials could have launched, and AWS automatically restores instances from EBS snapshots after the security incident is resolved",
+        "Change the AWS root account password; root password rotation invalidates the compromised IAM user's credentials by virtue of the IAM-to-root credential link that AWS maintains internally for security incidents involving access-key exposure"
       ],
       "correct": 1,
       "explanation": "The specific attack vector is the compromised IAM user's access keys. Deactivating them immediately cuts off the attacker's programmatic access; deleting them ensures they can't be reactivated; auditing CloudTrail reveals what was done while keys were live. Textbook key-compromise incident response.\n\nOption A doesn't help if root wasn't compromised. Option C (MFA on root) is a preventative best practice, not a response to THIS compromise. Option D (terminate all EC2) is extreme, causes self-inflicted outage, and doesn't address credential-level persistence — the attacker may have touched S3, RDS, IAM, Lambda too. The trap: 'compromise' makes candidates think broadly, but scope the response to the compromised identity first, then audit.",
@@ -833,10 +833,10 @@
       "scenario": "A security team wants to continuously detect compromised EC2 instances, crypto-mining activity, and anomalous API calls across multiple AWS accounts. They don't want to deploy agents.",
       "question": "Which service fits this requirement?",
       "choices": [
-        "Amazon Inspector",
+        "Amazon Macie",
         "Amazon GuardDuty",
-        "AWS Shield",
-        "Amazon Macie"
+        "Amazon Inspector",
+        "AWS Shield"
       ],
       "correct": 1,
       "explanation": "GuardDuty is AWS's intelligent threat-detection service. It continuously analyzes CloudTrail events, VPC Flow Logs, and DNS logs (all log sources AWS already has — **no agent required**) to detect compromised instances, crypto-mining, reconnaissance, and unusual API activity. Multi-account via AWS Organizations.\n\nInspector (A) scans EC2 instances and ECR images for software vulnerabilities (CVEs). It's a vuln scanner, not a threat detector, and Inspector v2 uses the SSM agent on EC2. Shield (C) is DDoS protection. Macie (D) discovers and classifies sensitive data in S3 (PII, PHI). The trap: Inspector and GuardDuty both 'detect bad things,' but Inspector = known vulnerabilities (static); GuardDuty = active threats from behavior (dynamic).",
@@ -855,10 +855,10 @@
       "scenario": "A company must ensure certain S3 objects cannot be deleted or overwritten for a fixed retention period (e.g., 7 years) to meet regulatory requirements like SEC 17a-4.",
       "question": "Which S3 feature meets this requirement?",
       "choices": [
-        "S3 Versioning",
+        "S3 Lifecycle policies",
         "S3 Object Lock in Compliance mode",
         "S3 Bucket Policies denying delete",
-        "S3 Lifecycle policies"
+        "S3 Versioning"
       ],
       "correct": 1,
       "explanation": "S3 Object Lock with Compliance mode provides WORM (Write Once Read Many) semantics. In Compliance mode, even the root account cannot delete or modify locked objects during the retention period — the strict mode designed for SEC 17a-4, FINRA, CFTC regulatory compliance. Governance mode is the softer variant (privileged users with special permissions can override).\n\nVersioning (A) preserves version history but doesn't prevent permanent deletion of versions. Bucket policies (C) can be modified by admins, so not a true immutability control. Lifecycle policies (D) transition or expire objects over time — opposite of retention. The trap: versioning + MFA delete gets close, but Object Lock Compliance is the explicit WORM compliance answer.",
@@ -878,11 +878,11 @@
       "question": "Which service provides these capabilities?",
       "choices": [
         "AWS Certificate Manager (ACM)",
-        "AWS Key Management Service (KMS)",
+        "AWS CloudHSM",
         "AWS Secrets Manager",
-        "AWS CloudHSM"
+        "AWS Key Management Service (KMS)"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "KMS is the managed service for creating, managing, and using encryption keys. Every use is logged to CloudTrail (full auditability), automatic annual rotation can be enabled on customer-managed keys, and keys can be shared across accounts via key policies and grants. KMS integrates natively with nearly all AWS services (S3, EBS, RDS, Lambda, etc.).\n\nACM (A) manages TLS/SSL certificates for HTTPS — not general encryption keys. Secrets Manager (C) stores secrets (passwords, API keys), uses KMS under the hood, but is about secrets, not key management itself. CloudHSM (D) provides dedicated single-tenant HSMs for FIPS 140-2 Level 3 requirements — more expensive, specialty use. The trap: CloudHSM sounds like 'the most secure option' but is the right answer only when dedicated HSMs are specifically required.",
       "pattern": "Key/secret management: KMS = managed encryption keys (AWS-managed, customer-managed, imported, multi-Region). CloudHSM = dedicated FIPS 140-2 L3 HSMs (specialty/expensive). Secrets Manager = secret values (passwords, DB creds) with rotation. Parameter Store = config + secrets (cheap, no rotation). ACM = TLS certs.",
       "references": [
@@ -899,12 +899,12 @@
       "scenario": "A security engineer must decide between AWS IAM Identity Center (formerly AWS SSO) and creating IAM users for granting employees access to multiple AWS accounts.",
       "question": "Which statement CORRECTLY describes the recommended approach for multi-account human access?",
       "choices": [
-        "Create IAM users in every account for each employee — provides the best audit trail",
-        "Use IAM Identity Center to federate users from an external IdP (or its built-in directory) and map them to permission sets across accounts",
-        "Share the root account credentials across the team",
-        "Create one IAM user per employee in the management account and give them access keys to assume roles"
+        "Share the root account credentials across the team using a corporate password manager; root sharing eliminates the need for IAM identities and is the AWS-recommended pattern for small teams because the shared root account streamlines administrative actions across all accounts",
+        "Create one IAM user per employee in the management account and give them access keys to assume roles in member accounts; centralized IAM users in the management account simplify lifecycle management and the access-key model is preferred for human users in multi-account environments",
+        "Create IAM users in every account for each employee — provides the best audit trail because each account has its own CloudTrail and the duplicated user identity makes it easy to correlate actions per account without cross-account log aggregation infrastructure",
+        "Use AWS IAM Identity Center to federate users from an external IdP (or its built-in directory) and map them to permission sets across accounts; permission sets are reusable policy bundles assigned per (group, account) pair, and CloudTrail captures every assumption for full audit"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "IAM Identity Center is AWS's recommended identity solution for multi-account human access. Users authenticate once (federated from your IdP — Okta, Azure AD, Google Workspace, or Identity Center's internal store), then get short-lived credentials to each account via permission sets. Centralized management, MFA enforcement, SSO.\n\nOption A (IAM user per account per employee) is the painful old way — N accounts × M employees = credential sprawl. Option C is catastrophic — root must never be shared. Option D is an improvement but still relies on long-lived IAM user credentials in the management account; Identity Center delivers temporary credentials without persistent IAM users. The trap: IAM users feel like 'the' primary identity, but for humans in multi-account setups, Identity Center is current best practice.",
       "pattern": "Human-access architecture: (best) IAM Identity Center + external IdP → permission sets → short-lived creds to any account in Organization. (legacy) IAM users + assume-role into member accounts. (worst) root / shared creds / per-account IAM users. SAML federation works directly too, but Identity Center reduces setup.",
       "references": [
@@ -921,12 +921,12 @@
       "scenario": "An online retailer wants to migrate their self-managed Cassandra cluster to a fully managed AWS service that preserves CQL (Cassandra Query Language) compatibility so existing application code keeps working.",
       "question": "Which service fits?",
       "choices": [
-        "Amazon DynamoDB",
         "Amazon Keyspaces (for Apache Cassandra)",
         "Amazon DocumentDB",
-        "Amazon Neptune"
+        "Amazon Neptune",
+        "Amazon DynamoDB"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "Amazon Keyspaces is AWS's managed, serverless Cassandra-compatible service. It speaks CQL, so existing Cassandra drivers and application code work with minimal changes. Fully managed, auto-scaling, pay-per-request or provisioned capacity.\n\nDynamoDB (A) is AWS's proprietary NoSQL — excellent service but NOT Cassandra-compatible. Migration from Cassandra to DynamoDB requires application rewrites. DocumentDB (C) is MongoDB-compatible (document/JSON), not Cassandra (wide-column). Neptune (D) is a graph database. The trap: DynamoDB is AWS's marquee NoSQL, many default to it for any 'NoSQL workload' — but CQL compatibility requires Keyspaces.",
       "pattern": "Purpose-built database map: DynamoDB (key-value/document, AWS-native API), Keyspaces (Cassandra/CQL), DocumentDB (MongoDB/JSON), Neptune (graph/Gremlin+SPARQL), ElastiCache Redis (in-memory), MemoryDB (Redis + durable), Timestream (time-series), QLDB (ledger/immutable), Aurora (relational MySQL/Postgres-compatible).",
       "references": [
@@ -944,11 +944,11 @@
       "question": "Which service is purpose-built for this?",
       "choices": [
         "Amazon RDS for PostgreSQL with a trigger-based audit table",
+        "Amazon S3 with Object Lock",
         "Amazon QLDB (Quantum Ledger Database)",
-        "Amazon Managed Blockchain",
-        "Amazon S3 with Object Lock"
+        "Amazon Managed Blockchain"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "QLDB is a purpose-built ledger database: immutable, append-only history with a SHA-256 hash chain (the journal) that provides cryptographic proof no record has been tampered with. Designed specifically for system-of-record audit use cases — financial transactions, supply chain, claims, DMV records.\n\nRDS with triggers (A) can log changes but is NOT cryptographically verifiable and is tamperable by DB admins. Managed Blockchain (C) is for multi-party decentralized scenarios (Hyperledger Fabric, Ethereum) where no single party owns the ledger — overkill when a single company owns the data. S3 Object Lock (D) gives WORM for files but isn't a ledger — you'd have to build ledger semantics on top. The trap: Blockchain feels like the 'immutable ledger' answer by reflex, but QLDB is correct for single-owner ledgers with centralized trust.",
       "pattern": "Ledger use cases: single owner needing immutable + cryptographic proof ⇒ QLDB. Multi-party trustless ledger (consortia, public chains) ⇒ Managed Blockchain. WORM files for compliance ⇒ S3 Object Lock. Database audit logs with less rigor ⇒ CloudTrail + app-level logging. QLDB gives digests you can hand to auditors for mathematical proof.",
       "references": [
@@ -966,11 +966,11 @@
       "question": "Which service is PURPOSE-BUILT for this pattern?",
       "choices": [
         "AWS Lambda",
-        "AWS Batch",
+        "AWS Step Functions",
         "Amazon ECS on EC2 with Auto Scaling",
-        "AWS Step Functions"
+        "AWS Batch"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "AWS Batch is the managed service for batch computing at any scale. It handles job queueing, scheduling, and dynamic provisioning of compute resources (EC2 or Fargate, on-demand or Spot — Batch can auto-target Spot for cost). Bursty arrival + long jobs + fault tolerance is its sweet spot.\n\nLambda (A) has a hard 15-minute max runtime — 30-90 min jobs are impossible. ECS on EC2 with Auto Scaling (C) could work but you'd build job queueing, scheduling, retry logic yourself — Batch does all of it. Step Functions (D) orchestrates workflows across services, it's not a batch compute engine. The trap: 'batch processing' as a concept vs AWS Batch the service — both match here, but the product-specific answer is Batch. For video specifically, MediaConvert is even more purpose-built.",
       "pattern": "Compute selection by job shape: <15 min event-driven ⇒ Lambda. Long-running always-on services ⇒ ECS/EKS/Fargate. Bursty, fault-tolerant, long-running jobs ⇒ AWS Batch (with Spot for cost). Complex multi-step workflows ⇒ Step Functions (orchestrator). Media-specific: Elemental MediaConvert for video transcoding.",
       "references": [
@@ -987,12 +987,12 @@
       "scenario": "A web application in a VPC calls Amazon S3 thousands of times per hour. The architects want traffic to stay on the AWS private network, never traverse the public internet, and NOT incur NAT Gateway data-processing charges.",
       "question": "Which solution BEST meets these requirements?",
       "choices": [
-        "NAT Gateway in a public subnet",
         "Gateway VPC Endpoint for S3",
+        "Direct Connect to S3",
         "Interface VPC Endpoint (PrivateLink) for S3",
-        "Direct Connect to S3"
+        "NAT Gateway in a public subnet"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "Gateway VPC Endpoints for S3 (and DynamoDB) provide private connectivity from a VPC to those services via route-table entries. No data-processing charge, no NAT Gateway, no hourly endpoint fee — essentially free. Traffic stays on the AWS network.\n\nNAT Gateway (A) works but you pay the NAT hourly charge PLUS $0.045/GB data-processing fee, and traffic leaves the VPC for S3's public endpoint. Interface VPC Endpoint (C) uses PrivateLink and IS supported for S3 (added later), but charges hourly + per-GB — more expensive than Gateway Endpoint for same-VPC S3 access unless you specifically need DNS from on-prem or cross-VPC shared services. Direct Connect (D) is on-prem-to-AWS, not VPC-to-S3. The trap: Interface Endpoint sounds more 'modern,' but for S3 within one VPC, Gateway Endpoint is the right cheap answer.",
       "pattern": "VPC private access to AWS services: Gateway Endpoints (S3 and DynamoDB ONLY, free, route-table based). Interface Endpoints / PrivateLink (most other AWS services; ENI in subnet, hourly + per-GB, supports DNS + on-prem access). For S3 inside one VPC ⇒ Gateway Endpoint. For S3 from many VPCs/on-prem with DNS resolution ⇒ Interface Endpoint.",
       "references": [
@@ -1009,10 +1009,10 @@
       "scenario": "An Auto Scaling Group sits behind an Application Load Balancer. The team wants unhealthy instances to be detected and replaced automatically, and no traffic routed to them in the meantime.",
       "question": "Which health-check combination is REQUIRED?",
       "choices": [
-        "Only EC2 status checks on each instance",
-        "Only ALB target group health checks",
-        "EC2 status checks AND ALB target group health checks, with Auto Scaling configured to use ELB health checks",
-        "No health checks needed — AWS automatically detects failed instances"
+        "Only ALB target group health checks; target group checks supersede EC2 status checks because they validate the application is responding correctly, which is a stronger guarantee than instance-level checks that only confirm the OS is running",
+        "Only EC2 status checks on each instance; status checks are sufficient because they cover both hardware and OS-level failures, which are the dominant failure modes for production EC2 workloads, eliminating the need for application-layer health checks at the ALB",
+        "EC2 status checks AND ALB target group health checks, with Auto Scaling configured to use ELB health checks; status checks detect instance-level failures, target group checks detect application-level failures, and Auto Scaling replaces unhealthy instances based on the combined signal",
+        "No health checks needed — AWS automatically detects failed instances through hypervisor-level monitoring and replaces them via Auto Scaling without explicit health check configuration; the AWS-managed reliability layer covers all common failure modes for ALB-fronted EC2 workloads"
       ],
       "correct": 2,
       "explanation": "Two layers cooperate: ALB target group health checks determine whether the load balancer sends traffic to an instance (application-level health). Auto Scaling group health checks determine whether the ASG replaces an instance. By default, ASG uses only EC2 status checks, but you should add 'ELB' to the ASG health check types so an ALB-unhealthy instance triggers replacement too. Without this, an app crash that doesn't crash the instance will stop ALB routing but nothing replaces the broken instance.\n\nOption A misses the app layer — EC2 status checks only detect hardware/OS reachability. Option B stops traffic but nothing replaces. Option D is wrong — AWS doesn't magically know your app is broken. The trap: candidates assume either layer alone is sufficient; both are needed, and ASG must trust the ELB verdict.",
@@ -1033,8 +1033,8 @@
       "choices": [
         "Amazon EC2 with manual WordPress install",
         "Amazon Lightsail",
-        "AWS Elastic Beanstalk",
-        "Amazon LightWave"
+        "Amazon LightWave",
+        "AWS Elastic Beanstalk"
       ],
       "correct": 1,
       "explanation": "Amazon Lightsail is AWS's simplified VPS offering: preconfigured stacks (WordPress, LAMP, Node.js, etc.) bundled with storage, data transfer, and a static IP at a flat monthly price starting at $3.50. No VPC/security-group configuration needed for basic use. Perfect for simple sites.\n\nEC2 with manual install (A) works but requires VPC + security groups + EBS + AMI selection + stack setup — much more work, variable cost. Elastic Beanstalk (C) is PaaS for deploying applications — simplifies some infra but still more complex than Lightsail and has variable billing. Option D is fake. The trap: Beanstalk and Lightsail both simplify EC2, but Lightsail is the 'WordPress-in-a-box for $5/month' answer.",
@@ -1053,12 +1053,12 @@
       "scenario": "A development team wants to deploy applications via Git push, with AWS handling build, test, and deploy phases, integrated with CodeCommit, and no servers to manage.",
       "question": "Which pipeline of services provides the COMPLETE CI/CD experience?",
       "choices": [
-        "CodeCommit → CodeBuild → CodeDeploy, orchestrated by CodePipeline",
-        "CodeCommit → S3 → Lambda, orchestrated by Step Functions",
         "GitHub → Jenkins → CloudFormation, deployed on EC2",
+        "CodeCommit → S3 → Lambda, orchestrated by Step Functions",
+        "CodeCommit → CodeBuild → CodeDeploy, orchestrated by CodePipeline",
         "CodeStar → CloudFormation → Elastic Beanstalk"
       ],
-      "correct": 0,
+      "correct": 2,
       "explanation": "The canonical AWS CI/CD stack: CodeCommit (managed Git) → CodeBuild (managed build/test) → CodeDeploy (managed deployment to EC2/Lambda/ECS/on-prem), with CodePipeline as the orchestrator modeling source → build → test → deploy phases.\n\nOption B isn't CI/CD — it's event-driven compute. Option C mixes in non-AWS tools (GitHub, Jenkins) which work fine but don't match 'AWS to handle it all.' Option D mentions CodeStar (a project-management wrapper that uses the Code* services underneath — incomplete answer, and being de-emphasized in some regions). The trap: CodeStar sounds like the umbrella but the real backbone is Pipeline + Commit + Build + Deploy.",
       "pattern": "AWS developer-tools suite: CodeCommit (Git), CodeBuild (build/test), CodeDeploy (deploy to EC2/Lambda/ECS), CodePipeline (orchestrate end-to-end), CodeArtifact (package repo), CodeGuru (code review + profiler), CodeStar (wrapper/project init). Full CI/CD: CodePipeline orchestrates CodeCommit → CodeBuild → CodeDeploy.",
       "references": [
@@ -1075,12 +1075,12 @@
       "scenario": "A company wants to send push notifications, SMS messages, and emails to millions of users. They want a single service that can handle all three channels and segment users based on attributes.",
       "question": "Which service fits?",
       "choices": [
-        "Amazon SNS",
         "Amazon Pinpoint",
         "Amazon SES",
+        "Amazon SNS",
         "Amazon Connect"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "Amazon Pinpoint is a customer engagement service supporting push, SMS, email, voice, and in-app messaging from one service, with user segmentation, campaign analytics, and A/B testing. Built for marketing/engagement use cases.\n\nSNS (A) is a pub/sub messaging service supporting push + SMS + email — but it's transactional/fan-out, not a campaign tool with segmentation and analytics. SES (C) is email-only (highly scalable, cheap). Connect (D) is a cloud contact center / call center product — not for push/SMS/email campaigns. The trap: SNS and Pinpoint overlap on channels, but Pinpoint is the marketing/engagement tool, SNS is the simple pub/sub messaging primitive.",
       "pattern": "Messaging/engagement services: SNS = pub/sub (fan-out, push/SMS/email, transactional). Pinpoint = marketing/engagement (push/SMS/email/in-app, segmentation, campaigns, analytics). SES = transactional email at scale. Chime SDK = video/voice/messaging for apps. Connect = cloud contact center. 'Campaign with segmentation' ⇒ Pinpoint. 'Simple fan-out' ⇒ SNS.",
       "references": [
@@ -1097,10 +1097,10 @@
       "scenario": "A company's AWS bill jumped 40% unexpectedly. Finance wants to identify which team or project drove the increase. Their accounts don't map one-to-one with teams — engineers share resources across teams.",
       "question": "Which AWS mechanism is FOUNDATIONAL for enabling per-team chargeback/showback analysis?",
       "choices": [
-        "Enable consolidated billing and rely on per-account totals",
-        "Apply a consistent cost allocation tag strategy, activate the tags in the Billing console, and analyze in Cost Explorer",
-        "Open a support case with AWS to manually split the bill",
-        "Use separate AWS accounts per team — it's the only way to track spend"
+        "Use separate AWS accounts per team — it's the only way to track spend because tags are unreliable and Cost Explorer cannot disaggregate per-team costs within a shared account, so account-per-team is the AWS-recommended chargeback architecture",
+        "Apply a consistent cost allocation tag strategy across resources, activate the tags in the Billing console (user-defined tags must be activated to appear in cost reports), and analyze in Cost Explorer or via the Cost and Usage Report; combine with Cost Categories for grouping",
+        "Open a support case with AWS to manually split the bill; AWS Premium Support handles per-team chargeback by parsing the consolidated bill and producing per-team line items, eliminating the need for tagging or per-team account separation in the customer's organization",
+        "Enable consolidated billing and rely on per-account totals; consolidated billing aggregates all linked accounts into a single bill while preserving per-account spend visibility, and per-account totals are sufficient when teams are aligned with account boundaries in the Organization"
       ],
       "correct": 1,
       "explanation": "Cost allocation tags are the AWS-native mechanism for splitting shared-account spend by team, project, environment, or any dimension. You tag resources consistently (e.g., `Team=backend`, `Project=checkout`, `Env=prod`), activate the tags as **cost allocation tags** in the Billing console (crucial step — raw tags aren't automatically billing-visible), and then Cost Explorer and the Cost and Usage Report filter and group by those tags.\n\nOption A (account-level totals) can't tell you which team spent what within a shared account. Option C isn't how AWS works — AWS won't manually split bills. Option D (one account per team) is a valid architectural approach but extreme and not 'foundational' — the question is about a team that has one account with shared resources. The trap: separate accounts is a legit answer for strict isolation, but for the stated scenario, cost allocation tags are the foundation.",
@@ -1119,10 +1119,10 @@
       "scenario": "A company commits to $100/hour of compute spend for 3 years via Compute Savings Plans. They want to understand where the savings applies.",
       "question": "Which statement is CORRECT about Compute Savings Plans coverage?",
       "choices": [
-        "Applies only to the specific EC2 instance type chosen at commitment",
-        "Applies to EC2, Fargate, and Lambda usage, regardless of instance family, size, region, or OS",
         "Applies only to EC2 in a single region",
-        "Applies to EC2 and RDS database instances"
+        "Applies to EC2, Fargate, and Lambda usage, regardless of instance family, size, region, or OS",
+        "Applies to EC2 and RDS database instances",
+        "Applies only to the specific EC2 instance type chosen at commitment"
       ],
       "correct": 1,
       "explanation": "Compute Savings Plans offer the most flexibility: they apply to EC2 (any instance family, size, region, OS, tenancy), Fargate, AND Lambda compute, up to 66% savings vs On-Demand. You commit to $X/hour for 1 or 3 years.\n\nOption A describes a Reserved Instance (Standard RI is instance-specific). Option C describes a regional RI with no cross-region flexibility. Option D mixes in RDS — RIs exist for RDS but Savings Plans don't cover RDS (RDS has its own Reserved Instances). The trap: there are TWO types of Savings Plans — Compute (the flexible one covering EC2/Fargate/Lambda) and EC2 Instance (cheaper savings but locked to a specific family in a specific region). Easy to confuse.",
@@ -1141,12 +1141,12 @@
       "scenario": "A company wants to centralize billing across 30 AWS accounts AND apply preventive guardrails that block specific regions and specific services org-wide. They also want consolidated CloudTrail logs across accounts.",
       "question": "Which combination meets ALL three requirements?",
       "choices": [
+        "AWS Control Tower only — it replaces the need for Organizations",
         "AWS Organizations with consolidated billing only — it handles all three",
-        "AWS Organizations with all features enabled, using SCPs for region/service guardrails and an organization trail in CloudTrail",
         "A single AWS account with multiple IAM roles — simpler and achieves the same outcome",
-        "AWS Control Tower only — it replaces the need for Organizations"
+        "AWS Organizations with all features enabled, using SCPs for region/service guardrails and an organization trail in CloudTrail"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "AWS Organizations with **all features enabled** unlocks SCPs (Service Control Policies) that preventively block specific regions, services, or actions org-wide — no matter what IAM permissions a member account's admins grant, SCPs win. Organization trails in CloudTrail collect events from all accounts into a central bucket. Consolidated billing is always included with Organizations. Three requirements, one Organization (with all features) satisfies all three.\n\nOption A (consolidated billing only mode) lacks SCPs — all-features mode is required for SCPs. Option C (one account) abandons the multi-account isolation model. Option D is misleading — Control Tower RUNS ON TOP of Organizations (it sets up a landing zone using Organizations + config/guardrails) and does not replace Organizations; it extends it with opinionated defaults. The trap: Control Tower and Organizations are sometimes confused — Organizations is the primitive, Control Tower is the opinionated setup layer.",
       "pattern": "Multi-account governance stack: AWS Organizations (accounts + OUs + consolidated billing + SCPs if all features enabled). Control Tower (landing zone on top — uses Organizations + Config + CloudTrail + SSO/Identity Center with opinionated guardrails). SCPs = preventive guardrails, applied at root/OU/account level, override IAM allow. Organization Trail = central CloudTrail for all accounts. Config aggregator = central Config view.",
       "references": [
@@ -1168,12 +1168,12 @@
       "scenario": "An auditor asks where AWS operates. The company needs to explain the difference between Regions, Availability Zones, Edge Locations, and Local Zones.",
       "question": "Which statement CORRECTLY describes AWS's global infrastructure?",
       "choices": [
-        "Edge Locations are large geographic areas; Regions are small caches for CloudFront",
-        "Regions contain multiple isolated Availability Zones; Edge Locations are CloudFront PoPs for content caching; Local Zones extend AWS infrastructure to metro areas closer to end users",
-        "Availability Zones are single data centers in one building; Regions are clusters of AZs in the same building",
-        "Local Zones are the same as Wavelength Zones — both are for 5G workloads only"
+        "Edge Locations are large geographic areas; Regions are small caches for CloudFront content delivery; Availability Zones span multiple Regions to provide global redundancy without requiring multi-Region application architecture, and Local Zones extend Edge Locations for low-latency apps",
+        "Local Zones are the same as Wavelength Zones — both are for 5G workloads only and require carrier partnerships; Outposts replaces both for general on-prem workloads, and Edge Locations are physical AWS-owned colocation facilities adjacent to customer data centers",
+        "Availability Zones are single data centers in one building; Regions are clusters of AZs in the same building connected by short-distance fiber; multi-AZ deployments protect against rack-level failures while multi-Region deployments protect against building-wide outages or larger",
+        "Regions contain multiple isolated Availability Zones connected by low-latency links; Edge Locations are CloudFront PoPs for content caching; Local Zones extend AWS infrastructure to metro areas closer to end users; Wavelength Zones are 5G-network-embedded for ultra-low-latency mobile workloads"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "Regions are geographic areas (e.g., us-east-1). Each Region contains multiple isolated AZs (each AZ is one or more physically separated data centers with independent power/cooling/networking, connected by low-latency private fiber). Edge Locations are CloudFront points of presence (hundreds globally) for caching. Local Zones extend AWS infrastructure (compute, storage, DB) to metro areas closer to end users for ultra-low latency. Wavelength Zones are specifically embedded in 5G carrier networks.\n\nOption A reverses the relationship. Option C is wrong — AZs are physically separated, often miles apart, not in one building. Option D is wrong — Local Zones are for metro-proximity latency, while Wavelength is specifically 5G carrier-embedded. The trap: Local Zones and Wavelength both 'extend AWS closer to users' but serve different purposes.",
       "pattern": "Global infra hierarchy (memorize): Region (geographic area, e.g., eu-west-1) → AZ (isolated DC cluster within region, 3+ per region) → local racks. Plus: Edge Locations (600+ CloudFront PoPs, global DNS via Route 53, WAF/Shield), Local Zones (metro-proximity compute/storage), Wavelength Zones (inside 5G carrier networks), Outposts (AWS hardware physically ON customer's premises).",
       "references": [
@@ -1190,12 +1190,12 @@
       "scenario": "A company wants to understand the ONE thing that differentiates 'cloud computing' from traditional hosting.",
       "question": "Which attribute is MOST characteristic of cloud computing per NIST and AWS definitions?",
       "choices": [
-        "On-demand self-service provisioning over a network with rapid elasticity and measured service",
-        "Running virtual machines instead of physical servers",
         "Renting hardware from a data center instead of buying it",
-        "Using open-source software for all workloads"
+        "Running virtual machines instead of physical servers",
+        "Using open-source software for all workloads",
+        "On-demand self-service provisioning over a network with rapid elasticity and measured service"
       ],
-      "correct": 0,
+      "correct": 3,
       "explanation": "NIST's canonical cloud-computing definition (and AWS's marketing framing) identifies five essential characteristics: (1) on-demand self-service, (2) broad network access, (3) resource pooling, (4) rapid elasticity, (5) measured service (pay-per-use). Option A captures the core distinguishing attributes.\n\nOption B (VMs) is a common technology of clouds but not the definition — bare-metal cloud offerings exist, and many non-cloud systems use VMs. Option C (renting hardware) describes colocation, not cloud — colo doesn't provide on-demand self-service. Option D (open source) is unrelated — AWS runs many proprietary technologies. The trap: candidates pick what cloud commonly IS (option B/C) instead of what DEFINES it.",
       "pattern": "NIST cloud essentials (CLF quotes these regularly): On-demand self-service = provision without human interaction. Broad network access = available via standard networks. Resource pooling = multi-tenant shared infrastructure. Rapid elasticity = scale up/down quickly. Measured service = metered usage for billing. These five plus the three service models (IaaS/PaaS/SaaS) and four deployment models (public/private/hybrid/community) are the whole framework.",
       "references": [
@@ -1212,10 +1212,10 @@
       "scenario": "A CTO is estimating total cost of ownership (TCO) of running on AWS vs their current data center. The CFO asks which cost categories AWS TCO analysis typically eliminates or reduces.",
       "question": "Which categories are MOSTLY ELIMINATED or significantly reduced when moving to AWS?",
       "choices": [
-        "Server hardware purchases, data center facility costs (power, cooling, space), and hardware refresh cycles",
-        "Software licensing costs for all third-party applications",
-        "Staff salaries across all roles",
-        "Application development costs"
+        "Server hardware purchases, data center facility costs (power, cooling, physical space), and hardware refresh cycles are mostly eliminated when moving to AWS because AWS handles the underlying infrastructure under the shared-responsibility model; capital expenditure shifts to operational expenditure",
+        "Software licensing costs for all third-party applications are mostly eliminated when moving to AWS; AWS Marketplace covers all enterprise software at AWS-subsidized rates, and the per-hour pricing model replaces traditional perpetual licenses for any third-party software",
+        "Staff salaries across all roles are mostly eliminated when moving to AWS; the AWS-managed nature of services removes the need for systems administrators, network engineers, database administrators, and security engineers because AWS handles all operational responsibilities",
+        "Application development costs are mostly eliminated when moving to AWS; managed services replace custom application code through built-in business logic, and developers focus only on configuration rather than implementation, reducing development effort to a small fraction of on-prem"
       ],
       "correct": 0,
       "explanation": "AWS TCO analysis focuses on the costs that migrating ELIMINATES (physical hardware purchases, data center facilities, power/cooling/space leases, hardware refresh every 3-5 years, physical security). Staff time shifts from hardware maintenance toward higher-value work; licensing may change (some BYOL, some AWS-managed); development cost remains.\n\nOption B (licensing) is partly true (RDS/EMR/managed services include licensing, and some BYOL options) but overstated — you still pay for third-party software like Oracle Database, Windows Server (though AWS offers included licensing), SAP, etc. Option C (all staff) is wrong — you still need developers, architects, SRE. Option D (app dev costs) is unrelated to the infra move. The TCO calculator compares infra cost categories specifically.",
@@ -1239,12 +1239,12 @@
       "scenario": "A team wants to 'go global in minutes' — deploy their app to users in Europe, Asia, and North America quickly. They use Route 53 latency-based routing to direct users to the nearest region.",
       "question": "Which cloud advantage BEST matches this scenario?",
       "choices": [
-        "Economies of scale",
-        "Go global in minutes",
+        "Variable expense",
         "Stop guessing capacity",
-        "Variable expense"
+        "Economies of scale",
+        "Go global in minutes"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "'Go global in minutes' is one of the six advantages of cloud — deploying an application in multiple Regions worldwide with low latency and redundancy, provisioned within minutes rather than the months it takes to establish overseas data centers.\n\nEconomies of scale (A) is about lower per-unit costs from AWS's purchasing power. Stop guessing capacity (C) is about elastic scaling to actual demand. Variable expense (D) is pay-per-use vs CapEx. All are real cloud advantages — but the SPECIFIC 'deploy worldwide fast' answer is 'go global in minutes.' The trap: candidates overlap the six advantages; memorize the specific keyword for each.",
       "pattern": "Six cloud advantages keywords: (1) CapEx → OpEx = 'variable expense'. (2) Economies of scale = 'massive scale of AWS shared with you'. (3) Stop guessing capacity = 'elastic, match demand'. (4) Speed & agility = 'provision in minutes, experiment'. (5) Stop spending on running data centers = 'focus on differentiating work'. (6) Go global in minutes = 'multi-region deployment fast'.",
       "references": [
@@ -1261,12 +1261,12 @@
       "scenario": "A team wants to use AWS resources for experimentation — trying new architectures, tearing them down, trying again. They want to make sure their infrastructure setup is REPRODUCIBLE from code.",
       "question": "Which AWS approach BEST enables this reproducibility?",
       "choices": [
+        "Email AWS Support to recreate environments on request",
         "Click through the AWS Console and document each step in a wiki",
         "Use Infrastructure as Code via AWS CloudFormation or AWS CDK",
-        "Email AWS Support to recreate environments on request",
         "Manually snapshot every resource weekly"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "Infrastructure as Code (IaC) — AWS CloudFormation (declarative YAML/JSON templates) or AWS CDK (imperative code in TypeScript/Python/Java/C#/Go that compiles to CloudFormation) — lets you define infrastructure in code, version it in Git, and deploy identical copies on demand. Tear down and recreate reliably.\n\nOption A (Console + wiki) is the anti-pattern — drift, human error, slow, not reproducible. Option C isn't how AWS Support works. Option D (snapshots) is for data recovery, not infrastructure topology reproducibility. The trap: candidates know snapshots exist and think they qualify as 'infrastructure' — but a snapshot captures data/disk state, not the wiring of VPCs, ASGs, IAM, etc.",
       "pattern": "IaC on AWS: CloudFormation (YAML/JSON, declarative, AWS-native, stacks/change sets), CDK (code-defined, transpiles to CFN), Terraform (HashiCorp, multi-cloud, external tool), SAM (Serverless Application Model, CFN wrapper for Lambda/API Gateway). IaC enables: reproducibility, drift detection, versioning in Git, peer review, rollback, multi-region copies.",
       "references": [
@@ -1289,11 +1289,11 @@
       "question": "Which of the following is a GLOBAL service (not region-scoped)?",
       "choices": [
         "Amazon EC2",
-        "Amazon S3 (buckets)",
         "AWS IAM",
-        "Amazon RDS"
+        "Amazon RDS",
+        "Amazon S3 (buckets)"
       ],
-      "correct": 2,
+      "correct": 1,
       "explanation": "AWS IAM is a global service — users, groups, roles, and policies are defined once per AWS account and are visible/usable in all regions. CloudFront, Route 53, IAM, and AWS Organizations are the classic 'global' services.\n\nEC2 (A) is region-scoped — instances exist in a specific region and AZ. S3 buckets (B) have a global NAMESPACE but buckets are CREATED in a specific region (data stored there) — this is the most common trick question: 'S3 is global' is false; 'S3 bucket names are globally unique' is true, but buckets are regional. RDS (D) is region-scoped. The trap: S3's global bucket namespace confuses candidates into calling S3 'global' — but data residency is regional.",
       "pattern": "AWS service scope: GLOBAL = IAM, Route 53, CloudFront, WAF (when attached to CloudFront/Global Accelerator), AWS Organizations. REGIONAL (vast majority) = EC2, S3 (buckets created in a region), RDS, Lambda, DynamoDB (tables in a region, but Global Tables span regions), VPC. AZ-scoped = subnets, EBS volumes. Critical nuance: S3 bucket names are globally unique, but each bucket IS regional.",
       "references": [
@@ -1310,12 +1310,12 @@
       "scenario": "A startup uses AWS for prototypes and often spins up resources that they forget to clean up. Costs are creeping up. They want a cultural/operational practice to address this.",
       "question": "Which Well-Architected pillar MOST addresses 'don't forget to turn things off' discipline?",
       "choices": [
+        "Sustainability",
         "Reliability",
         "Cost Optimization",
-        "Sustainability",
         "Operational Excellence"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "Cost Optimization's core practices include matching supply to demand, right-sizing, expenditure awareness, and using managed services. 'Adopt a consumption model' — pay only for what you use — explicitly pairs with 'stop paying for things you don't use.' Automated shutdown of idle resources (dev/test outside work hours, deleting unused EBS volumes and snapshots, stopping forgotten instances) is a Cost Optimization pattern.\n\nReliability (A) is recovery/availability. Sustainability (C) also promotes reducing unused resources, but from an environmental angle; the CLF framing here is cost-driven. Operational Excellence (D) is broad (run/monitor/improve), overlaps but isn't the primary owner of the 'forgot to turn it off' problem. The trap: Sustainability and Cost Optimization both target waste — for a cost-focused scenario, pick Cost Optimization.",
       "pattern": "Cost Optimization design principles: adopt consumption model (pay-per-use), measure overall efficiency (understand cost per business outcome), stop spending on undifferentiated heavy lifting (use managed services), analyze/attribute expenditure (tagging), use managed services to reduce TCO. Tools: Cost Explorer, Budgets, Trusted Advisor, Compute Optimizer, CUR for deep analysis.",
       "references": [
@@ -1332,12 +1332,12 @@
       "scenario": "A company is evaluating the AWS Cloud Adoption Framework (CAF). Leadership asks which 'perspective' within the CAF addresses skills, organizational structure, and change management.",
       "question": "Which CAF perspective MOST directly addresses people, skills, and change?",
       "choices": [
-        "Platform perspective",
-        "Operations perspective",
+        "Governance perspective",
         "People perspective",
-        "Governance perspective"
+        "Operations perspective",
+        "Platform perspective"
       ],
-      "correct": 2,
+      "correct": 1,
       "explanation": "The AWS CAF organizes cloud transformation into six perspectives: Business, People, Governance, Platform, Security, Operations. The **People** perspective specifically addresses roles/skills, organizational structure, leadership, workforce transformation, and training — the 'human side' of cloud adoption.\n\nPlatform (A) covers architecture, engineering, and platform experience. Operations (B) covers running cloud workloads (observability, performance, incident response). Governance (D) covers portfolio management, program/project management, benefits realization. The trap: candidates see 'change management' and may pick Governance (which does include change), but the SKILLS + ROLES + ORG STRUCTURE focus is the People perspective.",
       "pattern": "CAF six perspectives: BUSINESS (outcomes, value realization), PEOPLE (roles, skills, org, training, change), GOVERNANCE (portfolio, program, benefits, risk), PLATFORM (architecture, data, CI/CD), SECURITY (identity, detection, response, compliance), OPERATIONS (observability, performance, incident, continuity). Mnemonic: B-P-G-P-S-O.",
       "references": [
@@ -1354,12 +1354,12 @@
       "scenario": "A company is mapping AWS services to the traditional stack. Someone asks: what's the AWS equivalent of a 'physical network switch' for routing between subnets in a VPC?",
       "question": "Which VPC component is the logical analog of a router between subnets?",
       "choices": [
+        "NAT Gateway",
         "Internet Gateway",
         "Route Table",
-        "Elastic Network Interface",
-        "NAT Gateway"
+        "Elastic Network Interface"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "The route table is the core VPC primitive that decides how traffic flows between subnets, to the internet gateway, to NAT gateways, to VPC endpoints, to peering connections, and to transit gateways. Each subnet is associated with exactly one route table. Route tables are the logical routers in a VPC.\n\nInternet Gateway (A) is the egress/ingress point to the public internet — attached to the VPC, referenced in a route table for public subnets. ENI (C) is a network interface attached to an instance (virtual NIC) — about instance connectivity, not inter-subnet routing. NAT Gateway (D) is specific — it translates private → public for outbound internet, not general routing. The trap: candidates pick IGW because it 'routes to internet,' but the primitive that DECIDES where packets go is the route table.",
       "pattern": "VPC primitives: VPC (isolated network), Subnets (AZ-bound slices), Route Tables (logical routers per subnet), Internet Gateway (public egress/ingress), NAT Gateway (private → public egress only), VPC Endpoints (private connectivity to AWS services), Security Groups (stateful, instance-level firewall), NACLs (stateless, subnet-level firewall), ENIs (virtual NICs).",
       "references": [
@@ -1376,10 +1376,10 @@
       "scenario": "A healthcare company is deciding whether AWS is 'HIPAA compliant' so they can store Protected Health Information (PHI) in S3 and run workloads on EC2.",
       "question": "Which statement is CORRECT about AWS and HIPAA?",
       "choices": [
-        "AWS is 'HIPAA certified' and any service can store PHI without restriction",
-        "AWS provides HIPAA-eligible services that customers can use to run HIPAA-compliant workloads, but the customer is responsible for configuring them compliantly and must sign an AWS Business Associate Addendum (BAA)",
-        "HIPAA compliance is entirely AWS's responsibility — the customer only needs to use AWS",
-        "AWS cannot be used for HIPAA workloads"
+        "HIPAA compliance is entirely AWS's responsibility — the customer only needs to use AWS and AWS handles all HIPAA-related obligations including PHI handling, audit logging, encryption configuration, and breach notification automatically as part of the AWS-managed compliance program",
+        "AWS provides HIPAA-eligible services that customers can use to run HIPAA-compliant workloads, but the customer is responsible for configuring them compliantly and must sign an AWS Business Associate Addendum (BAA); only HIPAA-eligible services may handle PHI under the BAA",
+        "AWS cannot be used for HIPAA workloads at all; the AWS shared-responsibility model places too much burden on the customer for compliance and HIPAA-regulated entities are advised to use specialized healthcare-cloud providers rather than general-purpose cloud platforms like AWS",
+        "AWS is \"HIPAA certified\" and any service can store PHI without restriction; AWS's certification covers all services and the per-service HIPAA-eligibility list is a legacy concept that no longer applies to current AWS services, which all qualify by default"
       ],
       "correct": 1,
       "explanation": "AWS offers HIPAA-eligible services (S3, EC2, RDS, Lambda, and many more) and will sign a Business Associate Addendum (BAA) with customers that governs PHI handling. However, HIPAA compliance under the shared responsibility model is a partnership — AWS secures the infrastructure; the customer configures services compliantly (encrypt PHI in transit/at rest, restrict access with IAM, audit via CloudTrail, segregate environments). Not every AWS service is HIPAA-eligible; only those listed as such can handle PHI.\n\nOption A (HIPAA certified, any service) is wrong — there's no such thing as 'HIPAA certified'; HIPAA is a compliance program, not a certification. Option C dumps all responsibility on AWS (classic shared-responsibility fail). Option D is wrong — AWS absolutely supports HIPAA workloads. The trap: 'HIPAA-compliant cloud' is a marketing shorthand; the actual answer is eligible services + BAA + customer configuration.",
@@ -1398,12 +1398,12 @@
       "scenario": "A company wants prescriptive guidance from AWS for deploying a baseline multi-account environment with governance, identity, logging, and guardrails built in from day one.",
       "question": "Which service provides this opinionated multi-account landing zone?",
       "choices": [
-        "AWS Organizations",
         "AWS Control Tower",
-        "AWS Systems Manager",
-        "AWS Config"
+        "AWS Config",
+        "AWS Organizations",
+        "AWS Systems Manager"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "AWS Control Tower provides an opinionated 'landing zone' — a multi-account AWS environment with best-practice guardrails (preventive via SCPs, detective via Config rules), centralized logging (CloudTrail + Config to a log archive account), identity (integrated with IAM Identity Center), and an Account Factory for provisioning new accounts. It sits ON TOP OF Organizations + Config + CloudTrail + Identity Center with defaults.\n\nOrganizations (A) is the primitive that Control Tower uses — it manages accounts, OUs, SCPs, but doesn't set up the opinionated landing zone automatically. Systems Manager (C) is for operational management (Patch Manager, Session Manager, Run Command). Config (D) tracks resource configuration. The trap: Organizations alone is necessary but not sufficient for a 'baseline landing zone with governance' — Control Tower adds the opinions and defaults.",
       "pattern": "Multi-account governance stack: AWS Organizations (accounts, OUs, SCPs, consolidated billing — primitive). AWS Control Tower (landing zone on top — log archive account, audit account, guardrails, Account Factory, IAM Identity Center integration). Builders hierarchy: Organizations first; Control Tower if you want the opinionated setup; Customizations for Control Tower (CfCT) to extend.",
       "references": [
@@ -1420,12 +1420,12 @@
       "scenario": "A team migrates an application from on-prem to AWS. They lift-and-shift the app as-is onto EC2, then later refactor it to use managed services (RDS, Lambda, SQS). These represent two of the AWS 'migration strategies.'",
       "question": "Which two strategies does this describe?",
       "choices": [
-        "Rehost then Replatform",
         "Rehost then Refactor",
         "Repurchase then Retire",
-        "Relocate then Retain"
+        "Relocate then Retain",
+        "Rehost then Replatform"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "The AWS '7 Rs' migration strategies: **Rehost** ('lift and shift' — move to EC2 as-is), **Replatform** ('lift, tinker, and shift' — minor optimization like moving DB to RDS), **Refactor/Re-architect** (redesign to use cloud-native patterns like serverless, microservices, managed services), Repurchase (move to SaaS), Retire (decommission), Retain (keep on-prem), Relocate (move VMs to VMware Cloud on AWS without conversion).\n\nOption A (Rehost → Replatform) is close but Replatform is minor tweaks, not the full rewrite to managed services described. The scenario describes moving to serverless/managed — that's Refactor. Options C and D are wrong combinations. The trap: Replatform and Refactor both involve changes, but Replatform is 'lift, tinker, and shift' (small) while Refactor is 'redesign' (large).",
       "pattern": "AWS 7 Rs: REHOST (lift-and-shift to EC2, fastest, least benefit). RELOCATE (VMware Cloud on AWS, VM-level move). REPLATFORM (lift-tinker-shift: DB → RDS, OS upgrades). REPURCHASE (switch to SaaS, e.g., CRM → Salesforce). REFACTOR/RE-ARCHITECT (redesign using cloud-native). RETIRE (shut down). RETAIN (keep on-prem). Effort and cloud-native benefit both increase left-to-right.",
       "references": [
@@ -1442,12 +1442,12 @@
       "scenario": "A developer is confused about what an IAM policy actually is and how it differs from a policy attached to a resource.",
       "question": "Which statement is CORRECT about IAM policy types?",
       "choices": [
-        "Identity-based policies are attached to users/groups/roles and define what THAT identity can do; resource-based policies are attached to resources (like S3 buckets) and define who can access THAT resource",
-        "Identity-based policies and resource-based policies are interchangeable — you can attach either type to any entity",
-        "Resource-based policies only exist for EC2 instances",
-        "All IAM policies are identity-based; there are no resource-based policies"
+        "All IAM policies are identity-based; there are no resource-based policies in AWS because the IAM model uniformly applies policies to identities, and resource-side access control is implemented through Security Groups and Network ACLs rather than through resource-attached policies",
+        "Identity-based policies are attached to users/groups/roles and define what THAT identity can do; resource-based policies are attached to resources (like S3 buckets) and define who can access THAT resource; effective permissions are the intersection of both when both apply",
+        "Identity-based policies and resource-based policies are interchangeable — you can attach either type to any entity (users, roles, S3 buckets, KMS keys); the IAM evaluation engine treats both types identically and applies whichever policy is most permissive at evaluation time",
+        "Resource-based policies only exist for EC2 instances; other AWS services use exclusively identity-based IAM policies because the resource-based policy concept was introduced specifically for EC2-instance-level access control and has not been extended to other AWS services"
       ],
-      "correct": 0,
+      "correct": 1,
       "explanation": "Identity-based policies attach to IAM principals (users, groups, roles) and specify what actions that identity can perform on what resources. Resource-based policies attach directly to resources (S3 bucket policies, Lambda resource policies, SNS topic policies, KMS key policies, etc.) and specify who can perform which actions on THAT resource. Both policy types are evaluated together at request time.\n\nOption B is wrong — they're structurally similar but attach to different things. Option C is wrong — resource-based policies exist for many services: S3, KMS, SNS, SQS, Lambda, ECR, API Gateway, Secrets Manager, etc. Option D is wrong. The trap: candidates don't realize resource-based policies exist, and think 'all permissions come from IAM users.'",
       "pattern": "IAM policy types: Identity-based (attach to user/group/role — 'what can this identity do'). Resource-based (attach to resource — 'who can access this resource'). Permissions boundaries (cap the max permissions an identity can have). SCPs (Organization-level preventive guardrails). Session policies (pass in AssumeRole). ACLs (legacy, mostly S3/VPC). All combine in evaluation: explicit DENY always wins; SCP must allow; identity AND resource policy are OR'd (grant from either).",
       "references": [
@@ -1464,12 +1464,12 @@
       "scenario": "A company wants a firewall that filters HTTP/HTTPS requests to their web application based on IP reputation, geographic origin, SQL injection patterns, and XSS patterns.",
       "question": "Which service is DESIGNED for this?",
       "choices": [
+        "AWS WAF",
         "AWS Security Groups",
         "AWS Network ACLs",
-        "AWS WAF",
         "AWS Shield Standard"
       ],
-      "correct": 2,
+      "correct": 0,
       "explanation": "AWS WAF (Web Application Firewall) is a layer-7 firewall that filters HTTP/HTTPS requests based on rules: IP-based, geographic, rate-based, managed rule groups for SQL injection (SQLi) and cross-site scripting (XSS), and custom regex. Attaches to CloudFront, ALB, API Gateway, App Runner, AppSync.\n\nSecurity Groups (A) and NACLs (B) operate at layers 3/4 (IP + port + protocol) — they don't inspect HTTP payloads. Shield Standard (D) is DDoS protection (layer 3/4 attack mitigation, free on all AWS accounts) — it doesn't inspect application-layer content. The trap: candidates conflate 'protects web app' → 'any AWS security service,' but the layer-7 HTTP-aware answer is WAF specifically.",
       "pattern": "Layered security: SGs/NACLs (L3/L4 IP+port, VPC-level). WAF (L7 HTTP, inspects request content, rule-based). Shield Standard (L3/L4 DDoS, free, always on). Shield Advanced (enhanced DDoS + SRT support + cost protection, $3000/month). GuardDuty (threat detection from logs). Firewall Manager (centrally manage WAF/Shield/SGs across accounts).",
       "references": [
@@ -1487,9 +1487,9 @@
       "question": "Which AWS service provides this?",
       "choices": [
         "AWS Systems Manager Session Manager",
-        "AWS Direct Connect",
+        "AWS Client VPN",
         "Amazon WorkSpaces",
-        "AWS Client VPN"
+        "AWS Direct Connect"
       ],
       "correct": 0,
       "explanation": "Systems Manager Session Manager provides browser-based or CLI shell access to EC2 instances (and on-prem servers) with no inbound ports open, no bastion, no SSH keys to manage. Instances need the SSM agent (preinstalled on Amazon Linux 2, Amazon Linux 2023, Windows AMIs) and an IAM role allowing Session Manager. All sessions are logged to CloudTrail (and optionally to S3/CloudWatch Logs).\n\nDirect Connect (B) is a dedicated network link on-prem → AWS, not a shell-access tool. WorkSpaces (C) is virtual desktops for end users, not EC2 access. Client VPN (D) gives remote users network access to a VPC via OpenVPN — you'd still need SSH afterward, still need an SSH port open. The trap: Client VPN solves network connectivity, but Session Manager is the 'zero open ports' answer.",
@@ -1508,12 +1508,12 @@
       "scenario": "An enterprise wants to automatically discover and protect sensitive data like credit card numbers, PII, and PHI stored in thousands of S3 buckets across their organization.",
       "question": "Which service is PURPOSE-BUILT for this?",
       "choices": [
-        "Amazon Macie",
         "Amazon GuardDuty",
+        "Amazon Inspector",
         "AWS Config",
-        "Amazon Inspector"
+        "Amazon Macie"
       ],
-      "correct": 0,
+      "correct": 3,
       "explanation": "Amazon Macie uses machine learning and pattern matching to discover, classify, and protect sensitive data in S3 — PII (names, emails, addresses), financial data (credit card numbers, bank accounts), credentials, and regulated data types (PHI, intellectual property). It inventories S3 buckets, flags public/unencrypted ones, and generates findings.\n\nGuardDuty (B) is threat detection (compromised instances, unusual API calls). Config (C) tracks resource configuration changes. Inspector (D) scans EC2/ECR for CVEs. The trap: all four are 'security' services, easy to confuse — but Macie is specifically for sensitive-data discovery in S3.",
       "pattern": "Security-service purpose matrix: GuardDuty = threat detection from logs (CloudTrail/VPC Flow/DNS). Inspector = vuln scanning on EC2/ECR/Lambda. Macie = sensitive-data classification in S3. Detective = investigate findings (graph analytics). Security Hub = aggregate findings. Config = resource config + compliance rules. IAM Access Analyzer = unintended external access paths.",
       "references": [
@@ -1530,12 +1530,12 @@
       "scenario": "A developer accidentally commits AWS access keys into a public GitHub repository. AWS's automated scanning detects the leak.",
       "question": "What happens AUTOMATICALLY (before human intervention)?",
       "choices": [
-        "Nothing — AWS waits for the customer to respond",
-        "AWS attaches a quarantine policy (AWSCompromisedKeyQuarantine) to the IAM user restricting the keys, notifies the account root email, and opens a support case",
-        "AWS deletes the IAM user to contain the breach",
-        "AWS charges a security-incident fee"
+        "AWS charges a security-incident fee for the compromised account; the fee covers AWS's incident response and is added to the next monthly bill, with the credentials remaining active until the customer manually responds and rotates the keys following AWS's incident-response runbook",
+        "AWS deletes the IAM user to contain the breach; user deletion is the AWS-recommended automatic response because it terminates the compromised credentials immediately, and the customer can later recreate the user with new credentials after investigating the exposure",
+        "AWS attaches a quarantine policy (AWSCompromisedKeyQuarantine) to the IAM user restricting the affected keys, notifies the account root email, and opens a support case for follow-up; the quarantine limits damage while preserving the customer's ability to investigate and remediate",
+        "Nothing happens automatically — AWS waits for the customer to respond to the security alert; AWS's shared-responsibility model places the burden of incident response on the customer, and AWS does not take any preemptive action that could disrupt the customer's legitimate workloads"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "When AWS detects exposed credentials (via its credential-scanning partnership with GitHub and other platforms), it automatically attaches a quarantine policy — `AWSCompromisedKeyQuarantineV2` — to the compromised IAM user. This policy blocks high-risk actions (like creating new users, launching expensive EC2 instances) while allowing the customer to rotate the keys. AWS simultaneously emails the account root and opens a support case alerting the customer.\n\nOption A is wrong — AWS takes automatic protective action. Option C is wrong — AWS doesn't delete the user (that could cause outages). Option D is invented. The trap: candidates don't know AWS has this scanning program and auto-quarantine response.",
       "pattern": "AWS credential-leak response: (automatic) quarantine policy attached, root notification email, support case opened. (customer required) rotate the keys, audit CloudTrail for misuse, delete unused resources the attacker created, rotate anything the attacker might have touched. Long-term fix: eliminate long-lived access keys — use IAM roles for services, IAM Identity Center for humans, temporary credentials via STS.",
       "references": [
@@ -1553,9 +1553,9 @@
       "question": "Which encryption option fits?",
       "choices": [
         "SSE-S3 (Server-Side Encryption with Amazon S3-managed keys)",
-        "SSE-C (Server-Side Encryption with Customer-provided keys)",
         "Client-side encryption with a customer-managed KMS key",
-        "SSE-KMS with a customer-managed key and manual rotation"
+        "SSE-KMS with a customer-managed key and manual rotation",
+        "SSE-C (Server-Side Encryption with Customer-provided keys)"
       ],
       "correct": 0,
       "explanation": "SSE-S3 uses S3-managed encryption keys (AES-256) with AWS handling everything — automatic encryption on PUT, decryption on GET, no customer key management at all. Since January 2023, all new S3 objects are encrypted with SSE-S3 by default (unless another SSE type is specified). Zero overhead, no KMS charges.\n\nSSE-C (B) requires the customer to provide encryption keys on every request — the customer manages keys, not 'no overhead.' Client-side encryption (C) requires customer code to encrypt before uploading — maximum overhead. SSE-KMS with customer-managed key (D) offers audit trail and IAM-based key policies but has KMS API call overhead/costs and requires key management. The trap: many candidates pick SSE-KMS by default because it's the fanciest option, but for 'AWS manages everything with no overhead,' SSE-S3 is right.",
@@ -1575,11 +1575,11 @@
       "question": "What happens?",
       "choices": [
         "The delete succeeds because the IAM policy explicitly allows it",
-        "The delete is denied because an SCP explicit DENY overrides any IAM allow",
         "The delete succeeds because SCPs only apply to the management account",
+        "The delete is denied because an SCP explicit DENY overrides any IAM allow",
         "The delete is denied because IAM default-deny blocks the action"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "In AWS's policy evaluation logic, explicit DENY always wins — whether it comes from an IAM policy, a resource policy, a permissions boundary, or an SCP. SCPs are preventive guardrails that act as a filter on the maximum permissions any member-account identity can have; an IAM allow cannot exceed what the SCP permits. Net: delete is denied.\n\nOption A misses SCP precedence. Option C is wrong — SCPs apply to all accounts under the Organization (except the management account, where they're not enforced on root by default, which is its own gotcha). Option D is wrong — IAM default-deny is overridden by an explicit allow, so if no SCP existed, the delete would succeed. The trap: candidates think IAM is the final authority, but SCPs + permissions boundaries bound it.",
       "pattern": "IAM evaluation order (simplified): (1) Explicit DENY anywhere → denied. (2) SCP must explicitly allow (implicit deny in SCP = denied). (3) For cross-account: resource-based policy OR identity-based policy must allow. (4) For same-account: identity-based policy must allow (or resource policy in same account). Permissions boundaries cap identity policies. Session policies cap sessions. DENY always wins.",
       "references": [
@@ -1596,10 +1596,10 @@
       "scenario": "A company must provide end users access to an internal web app without exposing it on the public internet. Users are on corporate laptops and mobile devices. They want identity-aware access, no VPN client, and per-request authorization.",
       "question": "Which service fits?",
       "choices": [
-        "AWS Client VPN",
-        "AWS Verified Access",
         "AWS Site-to-Site VPN",
-        "Amazon WorkSpaces"
+        "AWS Verified Access",
+        "Amazon WorkSpaces",
+        "AWS Client VPN"
       ],
       "correct": 1,
       "explanation": "AWS Verified Access is a zero-trust application-access service — users authenticate via an identity provider (IAM Identity Center, Okta, JumpCloud, etc.) and, on every request, Verified Access evaluates identity and device posture against a policy (Cedar-based) before granting access to the app. No VPN client required, per-request authorization, works for private apps.\n\nClient VPN (A) gives users full network access to a VPC via OpenVPN — traditional VPN, not zero-trust, not identity-aware per-request. Site-to-Site VPN (C) connects networks (e.g., corporate DC ↔ VPC), not users. WorkSpaces (D) is virtual desktops. The trap: Client VPN feels like the right answer for 'remote users,' but Verified Access is the newer, zero-trust, per-request-authz answer.",
@@ -1618,12 +1618,12 @@
       "scenario": "A company wants to detect and respond to changes in AWS resource configurations that violate their standards — e.g., an S3 bucket becoming public, a security group opening port 22 to 0.0.0.0/0, or an unencrypted EBS volume being created.",
       "question": "Which service is DESIGNED for this?",
       "choices": [
-        "AWS CloudTrail",
-        "AWS Config with managed or custom rules",
         "Amazon CloudWatch metrics",
-        "AWS Trusted Advisor"
+        "AWS CloudTrail",
+        "AWS Trusted Advisor",
+        "AWS Config with managed or custom rules"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "AWS Config records configuration state of AWS resources over time AND evaluates resources against rules (managed rules like `s3-bucket-public-read-prohibited`, `encrypted-volumes`, `restricted-ssh`, or custom Lambda-backed rules). Non-compliant resources can trigger SNS notifications or automated remediation via Systems Manager Automation documents.\n\nCloudTrail (A) is an API audit log — records who called what, but doesn't evaluate configuration against rules. CloudWatch metrics (C) is for performance/operational metrics, not configuration compliance. Trusted Advisor (D) has a security section with fixed checks but isn't customizable and isn't focused on continuous compliance evaluation. The trap: CloudTrail + EventBridge rules CAN detect config changes, but Config is purpose-built for 'resource-configuration compliance' with pre-built and custom rules.",
       "pattern": "Audit/compliance services: CloudTrail = API audit (who did what, when, from where). Config = resource CONFIGURATION state + compliance rules. CloudWatch = metrics + logs + alarms (operational). Config Conformance Packs = bundled compliance rulesets (e.g., PCI DSS, HIPAA). Security Hub = aggregate findings across Config/GuardDuty/Inspector/Macie. Use Config for 'is my S3 bucket public?'; use CloudTrail for 'who made it public?'",
       "references": [
@@ -1640,12 +1640,12 @@
       "scenario": "An application generates thousands of time-series metrics from IoT sensors — temperature, pressure, location over time. They need a purpose-built database for high-ingest, fast time-range queries, and automatic rollup of older data.",
       "question": "Which service fits BEST?",
       "choices": [
-        "Amazon DynamoDB",
-        "Amazon Timestream",
         "Amazon RDS for PostgreSQL",
-        "Amazon DocumentDB"
+        "Amazon DocumentDB",
+        "Amazon DynamoDB",
+        "Amazon Timestream"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "Amazon Timestream is AWS's managed, serverless time-series database. Designed for high ingest (millions of events/second), fast time-range queries, and automatic tiered storage — recent data in memory (hot), older in magnetic (cold, cheaper) — with configurable retention per tier. Built-in analytics functions (moving averages, interpolation).\n\nDynamoDB (A) can store time-series data but isn't optimized for it — you'd need careful partition key design to avoid hot partitions, and you'd lose built-in time-range functions. RDS PostgreSQL (C) works but won't scale to millions-of-events-per-second ingest without painful sharding. DocumentDB (D) is document/JSON for MongoDB compatibility, not time-series. The trap: DynamoDB is everyone's go-to NoSQL answer, but time-series has a purpose-built option.",
       "pattern": "Purpose-built database decision: time-series ⇒ Timestream. Graph ⇒ Neptune. Ledger/immutable ⇒ QLDB. Document (MongoDB) ⇒ DocumentDB. Wide-column (Cassandra) ⇒ Keyspaces. Key-value ⇒ DynamoDB. In-memory ⇒ ElastiCache / MemoryDB. Relational ⇒ Aurora/RDS. Data warehouse ⇒ Redshift. Each is optimized for a specific access pattern — using the wrong one requires workarounds.",
       "references": [
@@ -1663,11 +1663,11 @@
       "question": "Which service is MOST appropriate?",
       "choices": [
         "Amazon Redshift Serverless",
-        "Amazon Athena",
         "Amazon EMR",
-        "Amazon Aurora Serverless"
+        "Amazon Aurora Serverless",
+        "Amazon Athena"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "Athena is serverless, pay-per-query (per TB scanned) SQL over data in S3. No cluster to manage, no warehouse to size, no servers. Perfect for ad-hoc analytics and log querying. Uses Presto/Trino under the hood, integrates with Glue Data Catalog for schema.\n\nRedshift Serverless (A) is also serverless but is a data-WAREHOUSE — you ingest data into Redshift storage (or use Redshift Spectrum to query S3). Great for repeated complex queries and BI dashboards at scale, but more overhead than Athena for truly ad-hoc one-offs. EMR (C) is managed Hadoop/Spark/Presto clusters — not serverless (though EMR Serverless now exists). Aurora Serverless (D) is a relational OLTP database, not for petabyte S3 analytics. The trap: Athena vs Redshift — Athena for ad-hoc S3 SQL; Redshift for ongoing analytical workloads with loaded data.",
       "pattern": "Analytics service map: Athena = serverless SQL on S3 (ad-hoc, pay-per-query). Redshift = data warehouse (ongoing, high-performance analytics, columnar). Redshift Spectrum = query S3 from Redshift. EMR = managed big-data frameworks (Spark/Hadoop/Presto/Hive, clustered). Glue = serverless ETL + Data Catalog. Kinesis = real-time streaming. OpenSearch = search + log analytics. QuickSight = BI dashboards.",
       "references": [
@@ -1684,12 +1684,12 @@
       "scenario": "A company wants to stream real-time clickstream data from their website (millions of events per second) and process it with low latency for real-time dashboards.",
       "question": "Which service is PURPOSE-BUILT for real-time data streaming at scale?",
       "choices": [
-        "Amazon Kinesis Data Streams",
-        "Amazon SQS",
         "Amazon S3 with event notifications",
-        "AWS Step Functions"
+        "AWS Step Functions",
+        "Amazon SQS",
+        "Amazon Kinesis Data Streams"
       ],
-      "correct": 0,
+      "correct": 3,
       "explanation": "Kinesis Data Streams is AWS's real-time data-streaming service — designed for high-throughput ingest (MB/s per shard, scalable to thousands of shards), sub-second latency, data retention 1-365 days for replay, multiple concurrent consumers (Lambda, Kinesis Data Analytics, Kinesis Data Firehose, custom consumers). Textbook use case.\n\nSQS (B) is a queue for decoupling — it's not a streaming service with multi-consumer replay semantics. Multiple consumers on the same SQS queue compete for messages; with Kinesis, each consumer sees all records. S3 event notifications (C) trigger downstream services per object PUT — not a streaming-ingest service. Step Functions (D) orchestrates workflows, not streaming. The trap: SQS and Kinesis both 'handle messages,' but queue vs stream differ — queue = single-consumer-per-message; stream = multi-consumer + replay.",
       "pattern": "Messaging/streaming families: SQS (queue, point-to-point, pull, at-least-once or exactly-once for FIFO). SNS (pub/sub, push to multiple subscribers, at-least-once). EventBridge (event bus, rules + filtering across SaaS/AWS). Kinesis Data Streams (real-time streaming, multi-consumer + replay, sharded). Kinesis Data Firehose (managed delivery stream: buffer + load into S3/Redshift/OpenSearch). Kinesis Data Analytics / Managed Service for Apache Flink (stream processing SQL/Flink). MSK (managed Kafka).",
       "references": [
@@ -1707,11 +1707,11 @@
       "question": "Which AWS service is the DIRECT equivalent?",
       "choices": [
         "Amazon S3",
-        "Amazon EBS",
         "Amazon EFS",
-        "Amazon FSx for Windows File Server"
+        "Amazon FSx for Windows File Server",
+        "Amazon EBS"
       ],
-      "correct": 2,
+      "correct": 1,
       "explanation": "Amazon EFS is a fully managed, scalable NFS file system for Linux workloads. Multiple EC2 instances (or ECS/EKS tasks, Lambda functions, on-prem servers via Direct Connect/VPN) can mount the same EFS file system concurrently. Native NFS v4.x protocol. Perfect for lift-and-shift of NFS-based apps.\n\nS3 (A) is object storage, not a POSIX file system — applications expecting NFS semantics (file locking, directory traversal performance, POSIX permissions) won't work without rewriting. EBS (B) is block storage for a single EC2 instance (EBS Multi-Attach exists for io1/io2 but with clustering-filesystem caveats). FSx for Windows (D) speaks SMB, not NFS. The trap: candidates see 'shared file system' and pick S3 or EBS without matching the protocol.",
       "pattern": "Storage-protocol map: Block (EBS, instance-attached). File — Linux/NFS (EFS). File — Windows/SMB + AD (FSx for Windows). File — HPC/Lustre (FSx for Lustre). File — multi-protocol hybrid (FSx for NetApp ONTAP, FSx for OpenZFS). Object (S3). Hybrid gateway (Storage Gateway). Match protocol before picking.",
       "references": [
@@ -1729,8 +1729,8 @@
       "question": "Which feature enables this mixed purchasing strategy in ONE ASG?",
       "choices": [
         "EC2 Auto Scaling with mixed instances policy (combining On-Demand and Spot)",
-        "AWS Batch with managed compute environment",
         "EC2 Fleet with target capacity of 100",
+        "AWS Batch with managed compute environment",
         "Two separate ASGs behind the same ALB"
       ],
       "correct": 0,
@@ -1750,12 +1750,12 @@
       "scenario": "An application serves static content and dynamic API responses. The team wants low latency for global users, HTTPS termination at the edge, and protection from DDoS — via AWS's CDN.",
       "question": "Which service provides all of these?",
       "choices": [
-        "Amazon Route 53",
-        "Amazon CloudFront",
+        "Amazon API Gateway",
         "AWS Global Accelerator",
-        "Amazon API Gateway"
+        "Amazon CloudFront",
+        "Amazon Route 53"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "Amazon CloudFront is AWS's content delivery network (CDN). 600+ edge locations globally. It caches static content, accelerates dynamic origin requests, terminates HTTPS at the edge with ACM certificates, and benefits from AWS Shield Standard DDoS protection (included free). Integrates with WAF for app-layer security.\n\nRoute 53 (A) is DNS + health checks, not content delivery. Global Accelerator (C) provides static Anycast IPs and AWS-backbone routing for non-HTTP traffic or when you want 2 static IPs for fast failover — it's not a CDN (no caching). API Gateway (D) manages APIs but isn't a global CDN. The trap: Global Accelerator and CloudFront both 'improve global latency' but differently — CloudFront caches HTTP content at edges; Global Accelerator provides fast, stable entry points to regional backends for any protocol.",
       "pattern": "Global edge services: CloudFront = CDN (HTTP/HTTPS caching, dynamic origin acceleration, WAF integration, Shield). Route 53 = DNS (latency/geo/weighted/failover routing, health checks). Global Accelerator = static Anycast IPs + AWS backbone routing (great for TCP/UDP apps, games, VoIP, fast failover across regions). Outposts/Local Zones/Wavelength = AWS compute close to specific physical locations. Shield Standard = DDoS protection (included).",
       "references": [
@@ -1772,10 +1772,10 @@
       "scenario": "A company runs a Windows application that uses Active Directory for authentication. They want to move to AWS while keeping AD-based authentication for Windows servers, SQL Server, and Windows file shares.",
       "question": "Which service provides managed Active Directory on AWS?",
       "choices": [
-        "AWS IAM",
-        "AWS Directory Service (AWS Managed Microsoft AD)",
         "AWS IAM Identity Center",
-        "Amazon Cognito"
+        "AWS Directory Service (AWS Managed Microsoft AD)",
+        "Amazon Cognito",
+        "AWS IAM"
       ],
       "correct": 1,
       "explanation": "AWS Directory Service offers AWS Managed Microsoft AD — a fully managed Microsoft Active Directory running in AWS. Actual Microsoft AD (not a compatible alternative), so Windows servers, SQL Server, FSx for Windows, WorkSpaces, and other AD-dependent workloads work natively. AWS handles DC patching, multi-AZ, backups.\n\nIAM (A) is AWS's own identity system for AWS APIs — not Active Directory. IAM Identity Center (C) is AWS's SSO portal for human access to AWS accounts and some SaaS apps — NOT a replacement for Active Directory for Windows workloads. Cognito (D) is for consumer app authentication (user pools for mobile/web apps, OAuth/OIDC). The trap: IAM Identity Center and AD sound like they should be the same thing — they aren't. Managed AD is for your Windows infrastructure; Identity Center is for SSO access to AWS.",
@@ -1794,12 +1794,12 @@
       "scenario": "A company needs to notify their engineers of production issues across phone, email, and SMS — fanning out one alert to many subscribers.",
       "question": "Which service is the SIMPLEST fit?",
       "choices": [
-        "Amazon SES",
-        "Amazon SNS",
         "Amazon Pinpoint",
-        "AWS Chatbot"
+        "AWS Chatbot",
+        "Amazon SNS",
+        "Amazon SES"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "SNS (Simple Notification Service) is pub/sub — publish once, fan out to many subscribers over various protocols: email, SMS, HTTP/HTTPS endpoints, mobile push (APNS/FCM), SQS queues, Lambda, Kinesis Firehose. Textbook alerting use case. CloudWatch Alarms and many AWS services integrate directly with SNS.\n\nSES (A) is email-only (transactional email service). Pinpoint (C) is for customer marketing campaigns — overkill for internal alerting. Chatbot (D) integrates CloudWatch/SNS with Slack/Chime/MS Teams channels — useful alongside SNS but not a standalone fan-out messaging service. The trap: Pinpoint supports more channels but is a campaign product; for simple alert fan-out, SNS is the right simple answer.",
       "pattern": "Notification service selection: SNS = simple pub/sub fan-out (email/SMS/push/HTTP/SQS/Lambda). SES = transactional email at scale. Pinpoint = marketing/engagement with segmentation. EventBridge = event routing with rules/filtering (more complex logic). Chatbot = SNS→Slack/Chime/Teams. For 'ops alert fan-out' ⇒ SNS.",
       "references": [
@@ -1816,12 +1816,12 @@
       "scenario": "A company wants to run the same workload in multiple AWS regions for disaster recovery. The RDS database in their primary region must be replicated to a secondary region with minimal lag, and they need to be able to promote the secondary to primary if the primary region fails.",
       "question": "Which RDS feature provides this?",
       "choices": [
-        "Multi-AZ deployment",
-        "Cross-region read replica",
         "RDS snapshots copied to another region on a schedule",
-        "RDS Proxy"
+        "RDS Proxy",
+        "Multi-AZ deployment",
+        "Cross-region read replica"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "Cross-region read replicas for RDS (MySQL, MariaDB, PostgreSQL, Oracle, and all Aurora) asynchronously replicate from a primary to a secondary region. In a DR event, you can promote the cross-region replica to be the new primary (now a standalone database). Aurora Global Database is the even-lower-latency variant for Aurora specifically (<1 second cross-region lag, fast promotion).\n\nMulti-AZ (A) is within a SINGLE region (HA across AZs, not cross-region DR). Snapshots on a schedule (C) have high RPO (you lose any data between snapshots) and slow restore time (RTO) — valid backup, not the right DR primitive for 'minimal lag.' RDS Proxy (D) is a connection pooler for reducing failover time and pool exhaustion, not a cross-region replication mechanism. The trap: Multi-AZ and cross-region replicas both provide 'standby DB' but serve different failure modes — Multi-AZ for AZ-level failure, cross-region for region-level DR.",
       "pattern": "RDS/Aurora HA + DR ladder: Multi-AZ (synchronous standby, same region, automatic failover — HA not DR). Read replicas same-region (scale reads, can promote in a pinch). Cross-region read replicas (async, DR + global reads). Aurora Global Database (Aurora-specific, <1 second lag, primary + up to 5 secondary regions). Automated backups/snapshots (RPO: 5 min for Point-in-Time Recovery; daily snapshots). AWS Backup for centralized backup management.",
       "references": [
@@ -1839,11 +1839,11 @@
       "question": "Which service fits BEST?",
       "choices": [
         "AWS Snowball Edge (one-time shipment)",
-        "AWS DataSync",
         "Amazon S3 Transfer Acceleration",
+        "AWS DataSync",
         "AWS Storage Gateway (Volume Gateway)"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "AWS DataSync is a managed data-transfer service for online transfers between on-prem (NFS/SMB/HDFS/object stores) and AWS (S3/EFS/FSx). It handles scheduling, incremental sync, integrity verification, bandwidth throttling, and parallelism — at up to 10 Gbps per agent. Perfect for ongoing sync scenarios. At 1 Gbps, 40 TB seeds in roughly 4 days (theoretical), manageable.\n\nSnowball Edge (A) is a one-time physical shipment — great for the initial seed but no ongoing sync. Transfer Acceleration (C) speeds uploads to S3 via CloudFront edges — useful for interactive uploads but not a scheduled sync service. Storage Gateway Volume Gateway (D) presents iSCSI block storage backed by S3 — it's a storage gateway, not a sync tool. The trap: Snowball is tempting for 40 TB, but 'ongoing sync' rules it out; DataSync handles both initial + ongoing.",
       "pattern": "Data-transfer service choice: Snow Family (Snowball Edge, Snowcone, Snowmobile-retired) = physical shipment for >10s of TB. DataSync = managed online sync (one-time + ongoing, NFS/SMB/HDFS → S3/EFS/FSx). Transfer Family (SFTP/FTPS/FTP managed endpoints to S3/EFS). Storage Gateway (hybrid gateway: File/Volume/Tape). S3 Transfer Acceleration = faster uploads via CloudFront. Direct Connect = dedicated network link. Database Migration Service (DMS) for databases specifically.",
       "references": [
@@ -1861,8 +1861,8 @@
       "question": "Which API Gateway REST API feature provides THROTTLING to prevent abuse?",
       "choices": [
         "Usage plans with API keys and throttling limits",
-        "AWS WAF only — API Gateway has no native throttling",
         "Lambda concurrency limits",
+        "AWS WAF only — API Gateway has no native throttling",
         "Route 53 rate-based routing"
       ],
       "correct": 0,
@@ -1882,12 +1882,12 @@
       "scenario": "A company has three AWS accounts: a management (payer) account and two member accounts A and B. Account A has $1000 of EC2 Reserved Instance coverage. An identical EC2 instance runs in account B with no RI. The consolidated billing feature determines whether the RI benefit applies.",
       "question": "What happens to the RI discount?",
       "choices": [
-        "The RI discount stays in account A only; account B pays full On-Demand price",
-        "By default, RI discounts are shared across accounts in the Organization (if RI sharing is enabled), so account B can receive the benefit if a matching instance runs there",
-        "RI discounts never apply cross-account under any circumstances",
-        "RI discounts only apply to the management/payer account"
+        "By default, RI discounts are shared across accounts in the Organization (if RI sharing is enabled at the management account), so account B can receive the benefit if a matching instance runs there; the management account can opt accounts out of sharing for chargeback isolation",
+        "The RI discount stays in account A only; account B pays full On-Demand price for its instances regardless of unused RI capacity in account A, because RIs are linked to the account where they were purchased and consolidated billing does not redistribute discounts",
+        "RI discounts only apply to the management/payer account; member accounts pay On-Demand for their usage and the management account benefits from any unused RI capacity, which incentivizes consolidating workloads in the management account for maximum RI utilization",
+        "RI discounts never apply cross-account under any circumstances; AWS treats Reserved Instances as account-scoped commitments tied to the purchasing account's instance usage, and cross-account benefit requires manually transferring the RI between accounts via AWS Support"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "Consolidated billing enables RI (and Savings Plan) sharing across the Organization by default. If account A has unused RI coverage (instance family, size, region, tenancy, OS match) and account B runs a matching instance, the RI discount is applied to account B's usage — 'unused' capacity in one account benefits another. RI sharing can be disabled per account if you want discounts strictly per account (e.g., for chargeback fairness).\n\nOption A describes the case only if sharing is disabled. Option C is flatly wrong — sharing is ON by default. Option D is wrong — the discount applies to the matching usage regardless of which account runs the instance. The trap: candidates don't know RI sharing is on by default; finance teams sometimes disable it to maintain clean per-team cost attribution.",
       "pattern": "Consolidated billing benefits: (1) Single invoice across all accounts. (2) Volume discounts aggregate (S3, CloudFront, EC2 per-hour tiered pricing). (3) RI and Savings Plan discounts shared across accounts by default (can be toggled per account in Billing). (4) Free-tier limits also shared in some cases. RI sharing is common 'gotcha' in multi-account chargeback — disable if teams buy their own RIs and want their own discounts.",
       "references": [
@@ -1904,12 +1904,12 @@
       "scenario": "A startup CFO wants to set a hard upper limit on AWS spending. They want the account to STOP when spend reaches a threshold — so a runaway Lambda loop or forgotten GPU instance can't create a $100,000 surprise bill.",
       "question": "Which statement CORRECTLY describes AWS's spending controls?",
       "choices": [
-        "AWS Budgets automatically stops services when the budget threshold is exceeded",
-        "AWS Budgets sends alerts when thresholds are exceeded; there is no AWS-native automatic hard stop, but Budget Actions can trigger IAM policies, EC2/RDS stops, or SSM automations to reduce usage",
-        "AWS Organizations includes a hard spending cap feature",
-        "Cost Explorer automatically terminates resources that exceed spend forecasts"
+        "AWS Organizations includes a hard spending cap feature in the management account console; the spending cap suspends all member accounts when total organizational spend exceeds the configured limit, providing automatic cost protection at the organization level",
+        "AWS Budgets automatically stops services when the budget threshold is exceeded; this hard-stop behavior is the AWS-recommended budget-enforcement pattern and applies uniformly across EC2, RDS, Lambda, and other compute services without customer-side configuration",
+        "Cost Explorer automatically terminates resources that exceed spend forecasts; the termination is reversible within the next billing period and applies to non-essential resources tagged with the cost-control attribute, providing automatic cost containment without requiring custom Lambda or SSM automation",
+        "AWS Budgets sends alerts when thresholds are exceeded; there is no AWS-native automatic hard stop, but Budget Actions can trigger IAM policies, EC2/RDS stops, or SSM automations to reduce usage; for hard caps, customers build custom guardrails with EventBridge + Lambda"
       ],
-      "correct": 1,
+      "correct": 3,
       "explanation": "AWS does NOT have a simple 'stop at $X' kill switch — resources keep running regardless of spend. AWS Budgets sends alerts (via SNS) when thresholds are hit, and AWS Budget Actions can automate responses: attach a restrictive IAM policy to a user/group, stop EC2 or RDS instances, run an SSM automation document. Still not a hard instantaneous stop, but it's the closest native mechanism. Customers often implement stricter controls via Lambda + EventBridge.\n\nOption A is a common misconception — Budgets alerts, doesn't stop. Option C is wrong — Organizations governs accounts/SCPs/consolidated billing, not spending caps. Option D is wrong — Cost Explorer is analytics, nothing auto-terminates. The trap: candidates wish AWS had a kill switch and assume Budgets provides it.",
       "pattern": "Cost-control toolkit: Cost Explorer (visual spend analytics, forecasts, anomaly detection). Budgets (alerts on cost/usage/RI/Savings Plan thresholds). Budget Actions (automate response: IAM restriction, stop EC2/RDS, SSM). Cost Anomaly Detection (ML-based surprise alerts). CUR (raw data feed for Athena/QuickSight). Service quotas to limit resource provisioning. SCPs to block expensive services/regions at Organization level. Tagging + allocation for chargeback.",
       "references": [
@@ -1926,12 +1926,12 @@
       "scenario": "An engineering manager wants to get an automated recommendation of which EC2 instance types they should right-size TO, based on their actual CPU/memory/network usage patterns.",
       "question": "Which service provides these recommendations?",
       "choices": [
-        "AWS Trusted Advisor",
         "AWS Compute Optimizer",
+        "AWS Cost Explorer",
         "Amazon CloudWatch",
-        "AWS Cost Explorer"
+        "AWS Trusted Advisor"
       ],
-      "correct": 1,
+      "correct": 0,
       "explanation": "AWS Compute Optimizer uses machine learning on CloudWatch metrics to recommend right-sized EC2, Auto Scaling Groups, EBS volumes, Lambda functions, and ECS services on Fargate. It delivers specific SKU recommendations (e.g., 'your m5.2xlarge is underutilized — downsize to m5.large for $X savings') with confidence ratings.\n\nTrusted Advisor (A) has a few fixed 'idle instance' and 'low utilization' checks — useful but less detailed than Compute Optimizer. CloudWatch (C) provides raw metrics but doesn't compute right-sizing recommendations. Cost Explorer (D) surfaces Savings Plan and RI recommendations but not instance right-sizing. The trap: Cost Explorer's RI recommendations and Trusted Advisor's low-utilization checks are related but Compute Optimizer is the purpose-built ML-recommendation service.",
       "pattern": "Optimization recommenders: Compute Optimizer = ML-based right-sizing (EC2, ASG, EBS, Lambda, ECS Fargate). Trusted Advisor = broad best-practice checks (cost, security, fault tolerance, performance, service limits). Cost Explorer = RI + Savings Plan purchase recommendations. S3 Storage Lens = S3 usage analytics with recommendations. CloudWatch Logs Insights for log queries. Combine them: Compute Optimizer for right-sizing, Cost Explorer for commitment purchases, Trusted Advisor for broad health.",
       "references": [
@@ -1948,12 +1948,12 @@
       "scenario": "A new AWS customer receives 12 months of 'AWS Free Tier' benefits. The CFO asks which of their expected usages are covered.",
       "question": "Which pair CORRECTLY describes AWS Free Tier 12-month allocations?",
       "choices": [
+        "1 PB S3 Intelligent-Tiering + unlimited Lambda",
         "5 GB S3 Standard storage + 750 hours/month of t2.micro EC2 (or t3.micro in Regions without t2.micro)",
-        "Unlimited EC2 + 1 TB S3 for 12 months",
         "1 TB EBS storage + 1 million API Gateway requests per day",
-        "1 PB S3 Intelligent-Tiering + unlimited Lambda"
+        "Unlimited EC2 + 1 TB S3 for 12 months"
       ],
-      "correct": 0,
+      "correct": 1,
       "explanation": "The AWS 12-month Free Tier for new accounts includes (among other things): 5 GB S3 Standard storage + 20,000 GET + 2,000 PUT/POST/LIST requests per month, and 750 hours/month of t2.micro or t3.micro EC2 (Linux or Windows). Plus RDS 750 hours/month of db.t2.micro, CloudFront 1 TB data transfer out, and similar small allocations. Option A captures the classic two.\n\nOptions B, C, and D are vastly exaggerated. The trap: candidates who have never read the actual Free Tier terms may pick the 'generous' option. The real Free Tier is modest — intended for learning/experimentation, not production.",
       "pattern": "AWS Free Tier flavors: (1) 12-month (new accounts, first year only — EC2 t2/t3.micro 750h, RDS 750h, S3 5 GB, EBS 30 GB). (2) Always Free (ongoing, capped — Lambda 1M requests + 400k GB-seconds/month, DynamoDB 25 GB storage + 25 RCU/WCU, CloudWatch 10 metrics + 5 GB logs, etc.). (3) Short-term trials (e.g., Inspector 15-day, Redshift 2 months). Free Tier is for learning, not production capacity.",
       "references": [
@@ -1970,12 +1970,12 @@
       "scenario": "A global engineering org wants to EDIT their AWS invoices to add internal project codes, re-group line items by business unit, and produce an internal bill that charges each business unit based on AWS usage plus an overhead markup.",
       "question": "Which service is DESIGNED for this internal chargeback / bill customization?",
       "choices": [
-        "AWS Cost Explorer",
-        "AWS Billing Conductor",
         "AWS Cost and Usage Report",
-        "AWS Budgets"
+        "AWS Budgets",
+        "AWS Billing Conductor",
+        "AWS Cost Explorer"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "AWS Billing Conductor is purpose-built for internal chargeback — it lets finance teams create custom 'billing groups' with their own custom pricing rules (markups, discounts, flat fees) to produce 'proforma' invoices for internal business units, separate from the actual AWS invoice. Exactly the 'add overhead markup and rebill internally' use case.\n\nCost Explorer (A) is analytics/reporting, not invoice modification. CUR (C) is a raw data feed of usage — foundation for analysis but not a rebilling engine. Budgets (D) is threshold alerting. The trap: this is a lesser-known service; most candidates default to CUR + custom scripts.",
       "pattern": "Financial-ops toolkit: Billing Conductor = internal rebilling with markups/discounts for chargeback. Cost Explorer = spend analytics. CUR = raw data feed. Budgets = threshold alerts. Cost Categories = virtual groupings of costs by business meaning. Cost Allocation Tags = per-resource attribution. Savings Plan / RI recommendations inside Cost Explorer.",
       "references": [
@@ -1993,11 +1993,11 @@
       "question": "Which architectural pattern is PREFERRED in the cloud?",
       "choices": [
         "Vertical scaling on one large instance",
-        "Horizontal scaling across multiple smaller instances behind a load balancer, with Auto Scaling",
         "Single dedicated host for tenancy control",
+        "Horizontal scaling across multiple smaller instances behind a load balancer, with Auto Scaling",
         "Cluster placement group for low latency"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "Horizontal scaling (adding more smaller instances behind a load balancer, managed by an Auto Scaling Group) is the textbook cloud pattern for stateless tiers. Benefits: elasticity (scale with demand), fault tolerance (failure of one instance only affects part of capacity), and cost matching. Failure blast radius is small.\n\nVertical scaling (A) means ONE big instance — single point of failure, scaling requires downtime or replacement, no demand matching. Dedicated host (C) is for license/compliance reasons (tenancy control), not architectural scaling. Cluster placement group (D) is for HPC/low-latency needs, orthogonal. The trap: candidates pick 'one bigger instance' from on-prem habits; cloud best practice is many small things over few big things.",
       "pattern": "Scaling patterns: Horizontal = add more instances (scale out/in) — cloud-preferred for stateless tiers. Vertical = bigger instance (scale up/down) — on-prem legacy, use for stateful workloads that can't be distributed. Combine: ASG with mixed instance types, behind ALB/NLB. Store state in managed services (RDS, DynamoDB, ElastiCache, S3) not on the instances.",
       "references": [
@@ -2014,12 +2014,12 @@
       "scenario": "A CTO is asked during a board meeting: 'If AWS has an outage in us-east-1, does that mean our business dies?'",
       "question": "Which architecture decision MOST mitigates single-Region outage risk?",
       "choices": [
+        "Using Reserved Instances with 3-year commitments",
         "Deploying across multiple Availability Zones within us-east-1",
         "Deploying to multiple Regions with Route 53 failover routing and cross-Region data replication",
-        "Using Reserved Instances with 3-year commitments",
         "Enabling S3 Versioning on all buckets"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "Multi-Region deployment with Route 53 failover (active-passive or active-active) and cross-Region data replication (S3 Cross-Region Replication, DynamoDB Global Tables, Aurora Global Database, etc.) is the architectural defense against a Region-wide outage. Operationally expensive and complex, but the only answer that survives 'us-east-1 is down.'\n\nMulti-AZ (A) survives AZ-level failure (common) but not region-wide failure (rare but happens — us-east-1 has had several notable incidents). Reserved Instances (C) are a pricing mechanism, not availability. S3 Versioning (D) protects against object deletion/overwrites, not region outage. The trap: many candidates think multi-AZ = DR, but multi-AZ = HA for single-region; multi-Region = DR for region-wide events.",
       "pattern": "Availability hierarchy: single instance (not HA). Multi-AZ single region (HA baseline). Multi-Region active-passive (DR, higher RTO). Multi-Region active-active (DR + global low latency, most complex). Choose based on RTO/RPO and cost. DR strategies (from cheapest, slowest to costliest, fastest): Backup & restore, Pilot light, Warm standby, Multi-site active-active. For CLF: 'region outage' ⇒ multi-Region.",
       "references": [
@@ -2036,12 +2036,12 @@
       "scenario": "A learning team is distinguishing the AWS documentation resources. They want to know which resource provides PRESCRIPTIVE, opinionated step-by-step guidance for common patterns — not a reference manual.",
       "question": "Which AWS resource fits this description?",
       "choices": [
+        "AWS re:Post",
         "AWS Service Documentation (docs.aws.amazon.com)",
         "AWS Prescriptive Guidance",
-        "AWS re:Post",
         "AWS Support Center"
       ],
-      "correct": 1,
+      "correct": 2,
       "explanation": "AWS Prescriptive Guidance is a dedicated portal of opinionated, step-by-step guides and patterns for common tasks (migration patterns, landing-zone setup, cloud architecture patterns, migration strategy guides). It's curated by AWS solutions architects and partners. Distinct from the reference documentation.\n\nService Documentation (A) is reference-oriented — API reference, feature docs, developer guides. It's comprehensive but not prescriptive. re:Post (C) is AWS's community Q&A site (replaced AWS Forums). Support Center (D) is for case management with AWS Support. The trap: all four are legitimate AWS resources; the 'prescriptive, opinionated, step-by-step' phrasing points specifically at Prescriptive Guidance.",
       "pattern": "AWS documentation ecosystem: Service Documentation (docs.aws.amazon.com — reference, feature docs, API). Prescriptive Guidance (step-by-step patterns, opinions). Whitepapers (deep-dives on architecture, security, migration). re:Invent session videos (conference talks). AWS Skill Builder (training courses). AWS Workshops (hands-on guided labs). re:Post (community Q&A). AWS Solutions Library (ready-to-deploy reference implementations).",
       "references": [
@@ -2058,10 +2058,10 @@
       "scenario": "A company has employees and contractors. Employees need console access to AWS to do their jobs. Contractors need short-term access to a specific AWS account for a 3-month project. Security wants centralized control and easy deprovisioning.",
       "question": "Which approach is BEST?",
       "choices": [
-        "Create IAM users for all employees and contractors in each AWS account directly",
-        "Use AWS IAM Identity Center for employees (via federation from corporate IdP), and for contractors create time-bound permission sets or use IAM Identity Center with the contractor's account expiration managed centrally",
-        "Give contractors the root account credentials with a promise to delete them later",
-        "Share an IAM user's access keys across all contractors"
+        "Share an IAM user's access keys across all contractors via a corporate password manager; shared access keys simplify credential management for short-term contractors and the access-key rotation handles end-of-engagement cleanup without per-user IAM provisioning overhead",
+        "Use AWS IAM Identity Center for employees (via federation from corporate IdP), and for contractors create time-bound permission sets or use IAM Identity Center with the contractor's account expiration managed centrally; CloudTrail captures every assumption for audit",
+        "Give contractors the root account credentials with a promise to delete them later when the engagement ends; root credentials provide unrestricted access for the contractor to complete their work without IAM-permission tuning, and credential rotation post-engagement closes the access",
+        "Create IAM users for all employees and contractors in each AWS account directly; per-account IAM users provide the cleanest audit trail and the simplest access model because each account has its own CloudTrail and the per-user credentials are scoped to that account only"
       ],
       "correct": 1,
       "explanation": "IAM Identity Center supports federated access for both employees (via corporate IdP like Okta/Azure AD) and contractors (directly in Identity Center's internal directory OR federated from a contractor-specific IdP). Permission sets are time-bound where needed, and deprovisioning is a single action in Identity Center — revoke the user's assignments and they lose access across all accounts immediately.\n\nOption A (IAM users everywhere) = credential sprawl, hard to deprovision, no SSO. Option C is a catastrophic root-credential violation. Option D shares credentials — anti-pattern. The trap: candidates default to 'IAM users' because that's the primitive they know; Identity Center is the modern answer for human workforce access.",
@@ -2080,10 +2080,10 @@
       "scenario": "A company wants to encrypt EBS volumes attached to EC2 instances with a customer-managed key, and ensure that any snapshot created from these volumes is ALSO encrypted with the same key automatically.",
       "question": "Which statement is CORRECT about EBS encryption?",
       "choices": [
-        "EBS encryption must be manually enabled on each snapshot; it is not inherited from the source volume",
-        "Snapshots of encrypted EBS volumes are automatically encrypted with the same KMS key, and any volume restored from those snapshots is encrypted; encryption can be enabled as a default in the Region via EC2 settings",
-        "EBS volumes cannot be encrypted with customer-managed KMS keys — only AWS-managed keys",
-        "Encryption applies only to io1/io2 volume types, not gp3 or standard"
+        "EBS volumes cannot be encrypted with customer-managed KMS keys — only AWS-managed keys; EBS's integration with KMS is limited to the aws/ebs AWS-managed key for security and compliance reasons, and customer-managed keys are not supported for EBS volumes",
+        "Snapshots of encrypted EBS volumes are automatically encrypted with the same KMS key, and any volume restored from those snapshots is encrypted; encryption can be enabled as a default in the Region via EC2 settings (EnableEbsEncryptionByDefault) for new volumes",
+        "Encryption applies only to io1/io2 volume types, not gp3 or standard; the higher-performance EBS volume types include built-in encryption while general-purpose volumes require manual encryption setup at the file-system layer rather than the EBS layer",
+        "EBS encryption must be manually enabled on each snapshot; it is not inherited from the source volume because snapshots are stored independently in S3 with their own encryption configuration that must be set at snapshot creation time rather than inherited"
       ],
       "correct": 1,
       "explanation": "EBS encryption behavior: snapshots of encrypted volumes are automatically encrypted (same KMS key). Volumes restored from encrypted snapshots are encrypted. Copies of encrypted snapshots can be re-encrypted with a different KMS key (useful for cross-region/cross-account). EBS encryption by default can be enabled per Region in EC2 Account Settings — any new volume in that region is encrypted automatically. All volume types support encryption (gp2, gp3, io1, io2, st1, sc1).\n\nOption A is wrong — snapshot encryption is inherited. Option C is wrong — EBS supports customer-managed KMS keys. Option D is wrong — encryption works for all EBS types. The trap: candidates who haven't touched EBS encryption may think encryption is opt-in per snapshot or limited to certain volume types.",

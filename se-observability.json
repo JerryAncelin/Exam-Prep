@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "Observability",
+    "id": "observability",
+    "difficulty": "expert",
+    "description": "CloudWatch metrics/logs/alarms, X-Ray, Application Signals, ADOT/OpenTelemetry, Container Insights, RUM/Synthetics, cross-account observability."
+  },
+  "questions": [
+    {
+      "id": "obs001",
+      "scenario": "A team's microservices on ECS Fargate emit logs to CloudWatch Logs and metrics via the embedded metric format. They want distributed tracing across services to understand cross-service latency: which service in a request path is slow, which DB queries dominate, where retries happen. Current state: each service logs independently, but correlating a single user request across services takes 30+ minutes of log-grepping.",
+      "question": "Select the TWO components of the AWS-native cross-service distributed tracing pattern with auto-instrumentation.",
+      "choices": [
+        "AWS App Mesh with Envoy sidecars \u2014 Envoy emits Zipkin-format traces directly to a self-hosted Jaeger backend",
+        "Amazon CloudWatch Synthetics canaries that measure end-to-end latency and produce a service-graph from canary results \u2014 synthetic traces drive the service map",
+        "Amazon Managed Grafana with the X-Ray data source \u2014 Grafana renders distributed traces directly without ADOT or X-Ray sidecars",
+        "AWS X-Ray as the trace destination \u2014 service map visualizes call graph, per-edge latency distribution, and error rates across services",
+        "AWS Distro for OpenTelemetry (ADOT) sidecar in each ECS task \u2014 auto-instruments common libraries (HTTP clients, AWS SDK, RDS clients) and forwards traces"
+      ],
+      "explanation": "(E) ADOT sidecar provides auto-instrumentation across common libraries. (D) X-Ray is the AWS-managed trace store with service map visualization. Wrong: (B) Synthetics produces metrics, not traces. (C) Grafana renders dashboards but doesn't replace the trace collection layer. (A) App Mesh Envoy + Jaeger is a different (self-managed) stack.",
+      "pattern": "AWS distributed tracing = ADOT sidecar (auto-instrument) + X-Ray (service map).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "AWS Distro for OpenTelemetry",
+          "url": "https://docs.aws.amazon.com/otel/latest/getting-started.html"
+        }
+      ],
+      "correctMulti": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "obs002",
+      "scenario": "A team operates a fleet of 50 EKS clusters across the org. The DevOps lead wants centralized visibility: pod resource utilization (CPU, memory), node-level metrics, control-plane events, service-mesh metrics. Each team currently sets up their own CloudWatch dashboards manually; observability quality varies significantly across clusters.",
+      "question": "Which AWS feature provides standardized, low-effort EKS observability?",
+      "choices": [
+        "Amazon Managed Service for Prometheus (AMP) + Amazon Managed Grafana (AMG) \u2014 deploy Prometheus on each EKS cluster scraping standard /metrics endpoints, remote-write to AMP for centralized storage, query via AMG; this is the AWS-recommended EKS observability stack with the most flexibility",
+        "CloudWatch Container Insights with enhanced observability for EKS \u2014 uses the CloudWatch agent + Fluent Bit deployed via the AWS-managed observability addon (or Helm); provides pre-built CloudWatch dashboards for cluster, namespace, service, pod, and node-level metrics; control-plane logs ingestion; Prometheus metrics scraping option; works across all clusters consistently when deployed via the addon",
+        "AWS X-Ray exclusively \u2014 X-Ray's EKS integration provides full cluster observability including pod-level metrics, control-plane logs, and node utilization through the X-Ray daemon's cluster-level collection mode",
+        "Both A and B fit different needs: A (Container Insights) for AWS-native CloudWatch integration with pre-built dashboards and minimal setup; B (AMP + AMG) for Prometheus-ecosystem compatibility (PromQL, existing Grafana dashboards, cardinality-rich custom metrics) at the cost of more setup and operation. Many teams use both \u2014 Container Insights for infrastructure metrics, AMP for application metrics"
+      ],
+      "correct": 3,
+      "explanation": "Both Container Insights and AMP+AMG are valid AWS-managed paths for EKS observability; they overlap but have different strengths.\n\nContainer Insights:\n\u2022 AWS-native, integrates with CloudWatch Logs and Metrics\n\u2022 Pre-built dashboards for cluster/namespace/service/pod/node\n\u2022 Enhanced observability mode (since 2023) adds richer metrics + control-plane logs\n\u2022 Deployed via EKS-managed addon \u2014 minimal setup\n\u2022 Best for teams already in the CloudWatch ecosystem\n\nAMP + AMG:\n\u2022 Prometheus-ecosystem compatible (PromQL, existing dashboards)\n\u2022 Higher cardinality support (Prometheus is built for high-cardinality metric labels)\n\u2022 Existing Grafana dashboards from open-source community work directly\n\u2022 More setup (deploy Prometheus, configure remote-write, set up Grafana)\n\u2022 Best for teams with existing Prometheus skills or who need PromQL features\n\nThe principled answer (D) recognizes both are valid and explains the tradeoff. Many real architectures use both layers.\n\nC is wrong: X-Ray is for distributed tracing, not infrastructure metrics. There's no 'cluster-level collection mode' for X-Ray providing pod/node metrics.",
+      "pattern": "EKS observability stack: infrastructure metrics (Container Insights or AMP), distributed traces (X-Ray + ADOT), logs (CloudWatch Logs + Fluent Bit), control-plane audit (EKS audit logs to CloudWatch Logs). Application Signals on top for golden-signal SLI/SLO. AMP+AMG when Prometheus ecosystem matters; Container Insights when AWS-native simplicity matters. Combine both when teams want each layer's strengths.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch Container Insights for EKS",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Container-Insights-EKS-FAQ.html"
+        }
+      ]
+    },
+    {
+      "id": "obs003",
+      "scenario": "A team's Lambda function processes events from SQS at ~5,000 invocations/sec. They need observability that captures: per-invocation latency p50/p95/p99, cold-start frequency and duration, downstream call latency (DynamoDB, third-party HTTP), and the ability to drill into specific failed invocations for diagnosis. Cost matters \u2014 emitting structured logs at this volume gets expensive.",
+      "question": "Which observability stack delivers the requirements at managed cost?",
+      "choices": [
+        "CloudWatch Synthetics canaries simulating Lambda invocations from the consumer side every 60 seconds \u2014 captures end-to-end latency including all downstream calls; cost-efficient because it doesn't instrument the function itself",
+        "Lambda Insights (CloudWatch Lambda Insights) for cold-start, memory, CPU, and runtime metrics out-of-the-box; AWS X-Ray for distributed tracing including DynamoDB and HTTP downstream calls (sampled, not every invocation); embedded metric format (EMF) in logs for custom application metrics extracted by CloudWatch without separate API calls. Combine: Lambda Insights for runtime, X-Ray for trace, EMF for app metrics",
+        "AWS Distro for OpenTelemetry (ADOT) Lambda layer \u2014 adds OpenTelemetry instrumentation to Lambda; emits traces and metrics directly to AMP and X-Ray simultaneously; eliminates the need for Lambda Insights or EMF",
+        "Enable Lambda Active tracing (X-Ray) on every invocation with 100% sampling rate to capture all per-invocation traces; combine with verbose CloudWatch Logs at DEBUG level for full diagnosis capability; query historical patterns via Logs Insights"
+      ],
+      "correct": 1,
+      "explanation": "Working the constraints: high invocation rate, cost-conscious, need cold-start visibility AND downstream call latency AND drill-down capability.\n\nA layers complementary tools:\n\u2022 Lambda Insights: per-function runtime metrics (cold-start, memory, CPU). Low cost since it's a small set of CloudWatch metrics.\n\u2022 X-Ray with sampling: distributed tracing to downstream services. SAMPLING is critical at 5K/sec \u2014 100% would be expensive. X-Ray's default sampling (1 request/sec + 5%) gives good coverage at managed cost. Failed invocations can be configured for higher sampling.\n\u2022 EMF (Embedded Metric Format): custom metrics emitted as structured logs that CloudWatch automatically extracts. NO separate PutMetricData API calls (which are billed per call) \u2014 metrics come 'for free' as part of log ingestion you'd do anyway.\n\nB's '100% X-Ray sampling + DEBUG logs' is the expensive trap. Both are real but at 5K/sec, this is order-of-magnitude more expensive than necessary. X-Ray is built for sampling; using 100% sampling forfeits its cost model.\n\nC (ADOT Lambda layer) is real and valid, but ADOT adds Lambda layer overhead (cold start cost) and doesn't 'eliminate' Lambda Insights \u2014 Insights provides runtime metrics ADOT doesn't replace. Some teams use ADOT for OTel-ecosystem reasons; not strictly cheaper or simpler.\n\nD (Synthetics) measures end-to-end from outside but doesn't capture per-invocation Lambda internals like cold-starts or downstream call breakdowns.",
+      "pattern": "Lambda observability layers: Lambda Insights (per-function runtime \u2014 cold-start, memory, CPU). X-Ray with sampling (distributed tracing without 100%-overhead). EMF (custom metrics in logs, no PutMetricData cost). CloudWatch Logs at INFO level (DEBUG only when investigating). For very high-volume, configure X-Ray sampling rules to bias toward errors/latency outliers. ADOT layer when Prometheus-ecosystem export is needed.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Lambda Insights",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights.html"
+        }
+      ]
+    },
+    {
+      "id": "obs004",
+      "scenario": "A central security team needs to view CloudWatch metrics, logs, and X-Ray traces from 200 AWS accounts in a single console \u2014 without logging into each account. The current process is painful: per-account console switching, manual aggregation. Compliance requires the central team can read but not modify the source accounts' observability data.",
+      "question": "Select the TWO components of CloudWatch cross-account observability.",
+      "choices": [
+        "AWS Resource Access Manager (RAM) sharing of CloudWatch dashboards across accounts \u2014 RAM lets a central account own dashboards visible across the organization",
+        "Designate a monitoring account as the central Observability Access Manager (OAM) sink \u2014 receives metrics, logs, and X-Ray traces from source accounts",
+        "AWS Config aggregator with CloudWatch metrics aggregation extension \u2014 aggregator pulls metrics from each account into a single dashboard automatically",
+        "Amazon Managed Grafana as the cross-account console \u2014 Grafana queries each account's CloudWatch via cross-account assume-role, providing the unified view",
+        "Source accounts share their CloudWatch metrics, logs, and X-Ray traces with the monitoring account by linking to the OAM sink \u2014 explicit per-account opt-in"
+      ],
+      "explanation": "(B) The monitoring account hosts the OAM sink. (E) Source accounts link to the sink, sharing metrics/logs/traces. Wrong: (C) Config aggregator is for compliance/configuration data, not metrics. (A) RAM doesn't share dashboards in the way described. (D) Managed Grafana works but isn't 'CloudWatch cross-account observability' \u2014 it's a separate solution that requires cross-account roles.",
+      "pattern": "CloudWatch cross-account observability = OAM sink in monitoring account + source-account links.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch cross-account observability",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Unified-Cross-Account.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "obs005",
+      "scenario": "A team's CloudWatch Logs ingestion bill has tripled in the last quarter. Investigation shows: most Lambda functions use console.log() liberally, ECS services emit access logs at high volume, and many log groups have 'never expire' retention. Some logs are needed for compliance (90-day audit retention); some are debugging logs (3-day retention is fine).",
+      "question": "Select the TWO actions that reduce CloudWatch Logs cost while preserving compliance.",
+      "choices": [
+        "Disable Lambda CloudWatch Logs entirely for Lambda functions and route logs to S3 directly via Lambda extensions \u2014 S3 storage is dramatically cheaper than CloudWatch Logs and S3 Lifecycle policies handle retention",
+        "Set per-log-group retention policies based on data type: compliance audit logs at 90 days (or longer per regulatory requirement), application access logs at 30 days, debug logs at 3-7 days; without retention, logs persist indefinitely and storage cost compounds. Apply via Config rule for org-wide enforcement",
+        "Configure CloudWatch Logs ingestion compression with the Compress=true flag in the LogGroup resource \u2014 compression reduces ingested bytes by 70-80% which directly reduces ingestion cost",
+        "Use CloudWatch Logs Insights' AggregateAndDelete query to automatically delete log entries older than 24 hours that haven't been queried, retaining only frequently-accessed logs",
+        "Switch high-volume log groups to CloudWatch Logs Infrequent Access (IA) class \u2014 IA log groups have ~50% lower ingestion cost in exchange for query-time additional cost; appropriate for logs queried rarely (compliance retention, debugging archives) but accessed for active monitoring infrequently"
+      ],
+      "correctMulti": [
+        1,
+        4
+      ],
+      "explanation": "CloudWatch Logs cost has two main dimensions: INGESTION (per GB ingested) and STORAGE (per GB-month). Both contribute to the bill.\n\nA addresses STORAGE cost. Default log groups have no expiration; logs accumulate indefinitely. Setting retention per data type (per regulatory or operational need) is the highest-leverage cost action for accumulated logs.\n\nB addresses INGESTION cost via the Logs IA class (real feature, since 2023). IA has ~50% lower ingestion cost; trade-off is per-query cost when you do query the logs. Right for logs you ingest for compliance/debugging archives but rarely query in steady state.\n\nC is partially valid pattern but the framing is wrong. Lambda extensions can route logs to other destinations (S3, Datadog, etc.) but you generally still emit to CloudWatch Logs as well, and 'disabling Lambda CloudWatch Logs entirely' has operational drawbacks (no console log view, troubleshooting harder). Some teams do this; it's not a simple cost-optimization recommendation.\n\nD invents 'Compress=true flag' on LogGroup \u2014 that doesn't exist. CloudWatch Logs uses internal compression for storage but doesn't expose a customer-facing toggle that reduces billing.\n\nE invents 'AggregateAndDelete' query in Logs Insights \u2014 that's not a feature.",
+      "pattern": "CloudWatch Logs cost levers: retention policies (for storage cost on accumulated data), Logs IA class (for ingestion cost on rarely-queried logs), reduce log VERBOSITY at source (don't log at DEBUG in production), use EMF for metrics-from-logs (one ingestion cost vs separate metric API calls), filter via subscription filters to route a subset elsewhere. Audit historical bills to find biggest log groups; usually a few dominate the cost.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch Logs cost optimization",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/Working-with-log-groups-and-streams.html"
+        }
+      ]
+    },
+    {
+      "id": "obs006",
+      "scenario": "A team wants user-experience monitoring for their web application: actual page load times from real users, JavaScript errors, geographic latency patterns. They're not interested in synthetic probing; they want REAL user data.",
+      "question": "Which AWS service is PURPOSE-BUILT for real-user monitoring (RUM)?",
+      "choices": [
+        "Amazon CloudFront real-time logs \u2014 CloudFront's per-request logs include client-side metadata (user agent, geographic origin, response time at edge); analyze with CloudWatch Logs Insights for user-experience patterns",
+        "AWS WAF logs combined with ALB access logs \u2014 ALB captures real-user request latency from the load balancer's perspective; combined with WAF logs for browser fingerprinting, provides server-side RUM equivalent",
+        "CloudWatch Synthetics \u2014 Synthetics canaries simulate user behavior from AWS regions; configure canary scripts to mimic typical user journeys and capture JavaScript errors and load times from the simulated browsers; provides RUM-equivalent insights without requiring code changes in the web app",
+        "CloudWatch RUM \u2014 JavaScript snippet in the web app reports page load metrics, JavaScript errors, web vitals (LCP, FID, CLS), HTTP latency to backend, geo-location of users; integrates with X-Ray for trace correlation (RUM session ID flows into traces); CloudWatch dashboards aggregate by page, browser, geography, time-of-day"
+      ],
+      "correct": 3,
+      "explanation": "The scenario specifies REAL USER MONITORING \u2014 measurement from actual user browsers, not synthetic probes or server-side observation.\n\nA describes CloudWatch RUM precisely:\n\u2022 JavaScript snippet in the web app collects from real browsers\n\u2022 Web vitals (LCP, FID, CLS) \u2014 Google's Core Web Vitals\n\u2022 Page load times, JavaScript errors, HTTP latency to backends\n\u2022 Geographic distribution of users\n\u2022 X-Ray correlation: RUM trace IDs flow into backend X-Ray traces\n\nB (Synthetics) explicitly fails the scenario's requirement \u2014 Synthetics is the OPPOSITE of RUM. Synthetics is synthetic monitoring (canaries probing from AWS regions on a schedule). The scenario explicitly excludes synthetic probing.\n\nC (CloudFront real-time logs) is server-side observation. CloudFront sees request arrivals at the edge but doesn't see browser-side performance (JavaScript execution, render times, client-side errors). It's a complementary signal, not RUM.\n\nD (ALB + WAF logs) is also server-side. ALB's view is request received \u2192 response sent; doesn't include browser-side behavior. 'Browser fingerprinting' from WAF logs is a misuse \u2014 that's a security feature, not a UX measurement.",
+      "pattern": "User experience observation tiers: CloudWatch RUM (real users, browser-side, web vitals + JS errors). Synthetics (canaries from AWS regions, predictable cadence, regression detection). CloudFront/ALB/WAF logs (server-side, request-level). All three layers complement each other: RUM tells you actual user impact, Synthetics catches regressions before users do, server logs give the request-side correlation. For 'how do real users experience my app,' RUM.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch RUM",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-RUM.html"
+        }
+      ]
+    },
+    {
+      "id": "obs007",
+      "scenario": "A team manages 30 customer-facing APIs. Some have explicit SLA commitments (99.9% availability, p95 latency < 200ms). Others have informal targets. The CTO wants a unified view: 'Are we meeting our SLOs across all APIs? Where are we burning error budget?'",
+      "question": "Which AWS service is PURPOSE-BUILT for SLI/SLO/error-budget tracking?",
+      "choices": [
+        "Amazon Managed Grafana with the AWS-CloudWatch-SLO data source \u2014 AMG includes a dedicated data source for SLO calculations that queries CloudWatch metrics and applies SLO/SLI/error-budget logic at query time, displayed in pre-built Grafana dashboards",
+        "AWS Health Dashboard's Application Health view \u2014 define applications and their dependencies; AWS Health calculates availability per the AWS service-level metrics and reports SLO compliance per application via AWS-managed availability calculations",
+        "CloudWatch Application Signals \u2014 define service-level objectives (SLOs) on operations; tracks SLI metrics (latency, availability, error rate); calculates error budget consumption over rolling windows; alerts on burn-rate; integrates with X-Ray traces for drill-down to specific failed requests; service map shows SLO status per service",
+        "CloudWatch composite alarms with aggregated availability calculations \u2014 define alarms for each API's availability and latency SLI metrics, then composite alarms aggregate to compute SLO compliance; CloudWatch dashboards show error budget remaining via metric math"
+      ],
+      "correct": 2,
+      "explanation": "CloudWatch Application Signals (GA 2024) is AWS's purpose-built service for SLO tracking.\n\nA correctly describes the feature:\n\u2022 Define SLOs on operations (e.g., 99.9% availability, p95 latency under 200ms)\n\u2022 SLI metrics (Service Level Indicators): latency, availability, error rate\n\u2022 Error budget consumption over rolling windows (28-day rolling, etc.)\n\u2022 Burn-rate alerting (multi-window, multi-burn-rate per Google SRE methodology)\n\u2022 X-Ray integration for drilling into failed requests that violated the SLO\n\u2022 Service map view\n\nB (composite alarms + metric math) is the PRE-Application-Signals approach. People built SLO tracking this way for years; it works but is significant engineering effort to maintain. Application Signals replaces this with a managed service. B is technically possible but high effort.\n\nC misuses AWS Health Dashboard. AWS Health reports on AWS service health (e.g., 'EC2 in us-east-1 is degraded'), not on customer applications' SLO compliance. There's no 'Application Health view' that calculates customer SLOs.\n\nD invents 'AWS-CloudWatch-SLO data source' for AMG. AMG queries CloudWatch metrics but doesn't have a dedicated SLO data source with built-in error-budget logic. Some Grafana plugins exist for SLO calculation, but they're not 'AWS-managed.'",
+      "pattern": "SLO observability stack: CloudWatch Application Signals (managed SLI/SLO/error-budget). For deeper customization, OpenTelemetry semantic conventions + AMG/Grafana with SLO plugins. For multi-window-multi-burn-rate alerting (Google SRE methodology), Application Signals supports it natively. Pair with X-Ray for drill-down into SLO-violating requests. Don't roll your own with composite alarms unless Application Signals truly doesn't fit.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch Application Signals",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Application-Signals.html"
+        }
+      ]
+    },
+    {
+      "id": "obs008",
+      "scenario": "A team's CloudWatch alarms are too noisy. Operators get paged on transient single-data-point breaches that self-recover within minutes. They want alarms that fire only on meaningful sustained issues, not flickers, while still catching real problems within 5 minutes.",
+      "question": "Which CloudWatch alarm features REDUCE noise while preserving sensitivity?",
+      "choices": [
+        "Increase the metric statistic from p95 to p99.9 \u2014 higher percentiles are less affected by transient outliers, reducing noise while catching real issues",
+        "Set EvaluationPeriods=3, DatapointsToAlarm=2 (M-of-N alarms \u2014 alarm fires only when 2 of the last 3 datapoints breach), use sustained anomaly detection bands instead of static thresholds where load varies, and apply composite alarms to require multiple correlated metrics breach together; for paging integration, use multi-window-multi-burn-rate logic via Application Signals SLOs",
+        "Add a Lambda function as a custom alarm action that queries the metric again 60 seconds after the alarm fires; if the second query shows recovery, the Lambda silences the alarm; this debouncing pattern eliminates flickering",
+        "Configure CloudWatch alarms with the FlickerSuppression flag set to true \u2014 alarms with FlickerSuppression require the threshold to be breached continuously for 60 seconds before firing, eliminating noise from transient datapoints"
+      ],
+      "correct": 1,
+      "explanation": "Working the requirement: 'fire only on sustained issues, catch real problems within 5 minutes.'\n\nA correctly applies real CloudWatch features:\n\u2022 M-of-N alarms (EvaluationPeriods=3, DatapointsToAlarm=2): alarm fires when 2 of the last 3 datapoints breach. With 1-minute data, that's 'sustained over 2-3 minutes.' Suppresses single-point flickers.\n\u2022 Anomaly detection bands: dynamic thresholds that adapt to load patterns. For metrics with diurnal/weekly patterns, anomaly detection avoids false positives during normal load variations.\n\u2022 Composite alarms: require multiple correlated metrics to breach together (e.g., error rate UP AND latency UP AND traffic still flowing) \u2014 eliminates many false positives from single-metric noise.\n\u2022 Multi-window-multi-burn-rate (via Application Signals SLOs): standard Google SRE pattern that distinguishes 'short fast burn' (page now) from 'slow burn' (ticket only).\n\nB invents 'FlickerSuppression flag' \u2014 not a CloudWatch alarm parameter.\n\nC (move to p99.9) sometimes makes alarms NOISIER, not quieter \u2014 at p99.9, you're measuring tail behavior of a few requests, which is noisy. Higher percentiles aren't a noise reducer.\n\nD (Lambda-based debouncing) is real that some teams build, but it's an anti-pattern when M-of-N alarms exist natively. Adding Lambda introduces another failure mode (Lambda failures = unsuppressed alarms or missed alarms). Use the native primitive.",
+      "pattern": "Alarm hygiene: M-of-N (EvaluationPeriods + DatapointsToAlarm) for flicker suppression, anomaly detection for variable-load metrics, composite alarms for multi-metric correlation, multi-window-multi-burn-rate for SLO-based paging. Tune evaluation periods to match metric publish frequency. For low-volume metrics (a few datapoints/min), longer evaluation windows; for high-volume, shorter. Test alarm logic in staging.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch alarm evaluation",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/AlarmThatSendsEmail.html"
+        }
+      ]
+    },
+    {
+      "id": "obs009",
+      "scenario": "A team's Aurora PostgreSQL has unpredictable performance. Some hours run smoothly; others have CPU spikes, replica lag, and slow queries. The DBA wants deep insight into WHICH queries are causing problems, what's the wait-event breakdown (CPU, IO, lock waits), and historical trending for capacity planning.",
+      "question": "Which AWS feature provides query-level Aurora performance insight?",
+      "choices": [
+        "RDS Performance Insights \u2014 managed performance dashboard for RDS/Aurora; key metric is DB Load (Average Active Sessions) broken down by wait event (CPU, IO read/write, lock, log sync), top SQL by load, top users, top hosts; query plan view for top SQL; 7-day retention free tier or 2-year retention with paid tier; CloudWatch metric integration for alarming",
+        "Amazon DevOps Guru for RDS \u2014 applies ML to RDS metrics and CloudWatch logs to identify performance anomalies, suggests root causes, and recommends remediation actions including index recommendations and query rewrites",
+        "CloudWatch Database Insights \u2014 comprehensive database performance dashboard covering RDS, Aurora, DocumentDB, and DynamoDB with unified query analysis, automatic plan capture, and ML-based anomaly detection across all database engines",
+        "AWS X-Ray for RDS \u2014 X-Ray's RDS integration captures every database query as a trace segment, providing per-query latency breakdown and trace correlation with application requests"
+      ],
+      "correct": 0,
+      "explanation": "RDS Performance Insights is the AWS-native query-level database performance tool.\n\nA correctly describes:\n\u2022 DB Load (Average Active Sessions) \u2014 the headline metric measuring database concurrency saturation\n\u2022 Wait event breakdown (CPU, IO, lock, log sync) \u2014 what's blocking the database\n\u2022 Top SQL/users/hosts \u2014 drill into specific contributors\n\u2022 Query plan view\n\u2022 7-day free retention; 2-year paid\n\u2022 CloudWatch metric integration\n\nB invents 'CloudWatch Database Insights' as a unified offering \u2014 that's not a real service. There's no AWS-managed cross-engine database insights at this name.\n\nC (DevOps Guru for RDS) is REAL and DOES apply ML to RDS metrics. It's complementary to Performance Insights but not the answer to 'query-level insight.' DevOps Guru is anomaly detection ('this metric is unusual right now'); Performance Insights is the per-query and per-wait-event drill-down. Different layers; both useful.\n\nD's 'X-Ray for RDS' claim is wrong: X-Ray traces APPLICATION calls (including the application's RDS query calls captured via SDK auto-instrumentation), but X-Ray doesn't capture queries from the database side. The application sees 'RDS call took N ms'; X-Ray records that. The database-internal query plan, wait events, etc. require Performance Insights.",
+      "pattern": "Database observability layers: Performance Insights (query-level wait events, top SQL \u2014 primary tool for DBA-level analysis). DevOps Guru for RDS (ML-based anomaly detection \u2014 complementary, different signal). X-Ray (application-side database call tracing \u2014 different layer, still useful for end-to-end). CloudWatch metrics (CPU, connections, replica lag \u2014 operational dashboards). Engine-native tools (pg_stat_statements, EXPLAIN ANALYZE) for deep query investigation.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "RDS Performance Insights",
+          "url": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_PerfInsights.html"
+        }
+      ]
+    },
+    {
+      "id": "obs010",
+      "scenario": "A team uses CloudWatch Logs Insights to investigate production issues. Recent investigations have been slow: queries over 30 days of logs across 50 log groups take 5-10 minutes each. The team is hitting CloudWatch Logs Insights' query timeout limits.",
+      "question": "Select the TWO approaches that improve large-scale log analysis performance.",
+      "choices": [
+        "Enable Logs Insights' ParallelQueryExecution flag \u2014 splits queries across multiple workers automatically; for 30-day queries this reduces latency by 10x",
+        "Use CloudWatch Logs Insights with shorter time ranges and explicit log-group selection per query \u2014 narrowing scope from 'all 50 log groups for 30 days' to 'specific 5 log groups for 24 hours' often returns in seconds rather than minutes; build dashboards over recent time windows where query speed matters",
+        "For high-volume historical analysis, export logs to S3 (via subscription filter to Firehose with Parquet conversion, or via CloudWatch Logs export-to-S3 task) and query via Athena \u2014 Athena handles long time-ranges and many log groups efficiently with partitioned Parquet, much faster than Logs Insights for multi-day analysis",
+        "Configure CloudWatch Logs query caching with a 60-minute TTL \u2014 repeated queries return cached results instead of re-scanning logs, dramatically reducing query time for dashboard refreshes",
+        "Switch the log groups to CloudWatch Logs Infrequent Access (IA) class \u2014 IA log groups have query-optimized storage that returns multi-day queries 10x faster than standard log groups"
+      ],
+      "correctMulti": [
+        1,
+        2
+      ],
+      "explanation": "CloudWatch Logs Insights is convenient but performance-bound for long ranges and many log groups. The two practical approaches:\n\nA: Export to S3 + Athena. The pattern: subscription filters route logs to Firehose, which can convert to Parquet and write to partitioned S3 (year/month/day prefixes). Athena queries the Parquet directly via Glue Catalog. For multi-day, multi-source analysis, Athena vastly outperforms Logs Insights because Parquet is columnar and partitioned; queries skip irrelevant data.\n\nB: Right-size queries. Logs Insights queries scan more data than necessary when you cast a wide net. Narrow time range and log-group selection \u2014 counterintuitively obvious but often the actual fix.\n\nC: Logs IA class is a real feature, but its trade-off is the OPPOSITE of what's claimed \u2014 IA has lower ingestion cost but HIGHER per-query cost and is for rarely-queried logs, not faster querying.\n\nD: invents 'query caching with TTL' \u2014 not a Logs Insights feature.\n\nE: invents 'ParallelQueryExecution flag' \u2014 not a Logs Insights feature. Logs Insights does parallelize internally but doesn't have a customer-facing knob.",
+      "pattern": "Log analysis tiers: CloudWatch Logs Insights for short-range, focused queries (good for active investigation). S3 + Athena/Glue for long-range historical analysis with Parquet/partitioning. OpenSearch for full-text search and operational dashboards on logs. For very high volume, Kinesis Data Streams to dedicated analytics pipeline. Choose the tool based on query patterns; don't try to make Logs Insights handle archival-scale analysis.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch Logs export to S3",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/S3Export.html"
+        }
+      ]
+    },
+    {
+      "id": "obs011",
+      "scenario": "A team operates a fleet of EC2 instances with mixed workloads. They want process-level observability: not just CPU/memory at the instance level but per-process resource usage, listening ports, network connections, and disk IO per process. Out-of-the-box CloudWatch only provides instance-level metrics.",
+      "question": "Select the TWO observability features that together provide process-level visibility on EC2.",
+      "choices": [
+        "AWS X-Ray with the per-process tracing daemon \u2014 X-Ray's process-tracing mode publishes per-process metrics alongside the trace data",
+        "AWS Systems Manager OpsCenter with process-level OpsItems \u2014 OpsCenter creates per-process dashboards with health indicators",
+        "CloudWatch agent (unified agent) configured with the procstat plugin \u2014 collects per-process CPU, memory, IO, file-descriptor count, and TCP connection counts",
+        "Amazon GuardDuty Runtime Monitoring \u2014 surfaces per-process metrics as part of its EC2 runtime threat detection",
+        "CloudWatch Application Insights \u2014 automatically detects application stack components and adds curated dashboards on top of procstat metrics for common application patterns"
+      ],
+      "explanation": "(C) CloudWatch agent procstat plugin is the per-process metric collector. (E) Application Insights builds curated dashboards on top of those metrics. Wrong: (A) X-Ray traces requests, not OS processes. (B) OpsCenter is for incident management. (D) GuardDuty Runtime Monitoring is threat detection focused on suspicious process activity, not general observability.",
+      "pattern": "EC2 process observability = CloudWatch agent procstat + Application Insights.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch agent procstat",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Agent-procstat-process-metrics.html"
+        }
+      ],
+      "correctMulti": [
+        2,
+        4
+      ]
+    },
+    {
+      "id": "obs012",
+      "scenario": "A team detects a suspicious spike in 5xx errors but can't tell from CloudWatch metrics alone what's failing. They need to correlate: spike timing \u2192 which microservice \u2192 which downstream call \u2192 which specific request \u2192 log lines for those requests. Today this takes hours of manual cross-tool correlation.",
+      "question": "Which AWS combination enables ALARM \u2192 SERVICE MAP \u2192 SPECIFIC TRACE \u2192 LOG LINES correlation?",
+      "choices": [
+        "Amazon DevOps Guru anomaly detection with full automated root-cause analysis: DevOps Guru identifies the spike, surfaces the root-cause service via ML correlation, links to the specific traces and log lines that contributed; eliminates manual correlation",
+        "AWS Health Dashboard correlation: Health Dashboard surfaces correlated CloudWatch alarms, X-Ray service map, and recent log entries for impacted services automatically; the Health Dashboard's incident-correlation feature automates the cross-tool drill-down",
+        "CloudWatch Application Signals (alarm + service-level health) \u2192 X-Ray service map (visualizes the failing service and downstream impact) \u2192 individual X-Ray traces for failed requests (drill into specific failed traces) \u2192 trace-correlated log lines via the AWS_XRAY_TRACE_ID context propagation that CloudWatch Logs Insights can filter on. The correlation is automatic if traces and logs share the trace-id",
+        "CloudWatch Synthetics canaries running the same user journeys; canary failure traces capture the full request path including downstream calls and log lines; canaries provide the most reliable correlation because they're controlled probes"
+      ],
+      "correct": 2,
+      "explanation": "The core question is about TRACE-ID-BASED correlation across observability tools.\n\nA describes the canonical AWS pattern:\n\u2022 Application Signals or CloudWatch alarm fires on the 5xx spike\n\u2022 X-Ray service map shows which service is failing and downstream impact\n\u2022 Drill into individual X-Ray traces for failed requests\n\u2022 Each trace has a Trace-Id; if your application logs include the Trace-Id (auto-injected by ADOT/X-Ray SDK), you can filter CloudWatch Logs by that Trace-Id to find the specific log lines\n\u2022 X-Ray traces also include subsegment spans for downstream HTTP/AWS SDK/RDS calls \u2014 the failing call is highlighted\n\nB overstates Health Dashboard's capabilities. Health Dashboard reports AWS service-side issues and customer-account events. It doesn't have an 'incident-correlation feature' that cross-references your own alarms/traces/logs.\n\nC overstates DevOps Guru. DevOps Guru does anomaly detection and provides insight summaries with related metrics; it identifies anomalies but doesn't 'eliminate manual correlation' to specific log lines for specific failed requests. It's a higher-level summary, not the per-request drill-down.\n\nD's Synthetics is for predictable canary monitoring. Canaries probe the same path repeatedly; they don't correlate with the specific real-user requests that failed in the 5xx spike. Useful for regression detection, not for triaging actual user-visible incidents.",
+      "pattern": "End-to-end correlation: trace-id is the connecting thread. ADOT/X-Ray SDK auto-injects trace-id into application logs (via context propagation). Application Signals/X-Ray UI lets you go from alarm \u2192 service map \u2192 trace \u2192 trace-id \u2192 log filter. Build dashboards that link these layers. For incident triage, the path is alarm \u2192 service-level \u2192 request-level \u2192 log-line; trace-id makes the last hop work. RUM session ID flows in similarly for client-correlated views.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "X-Ray trace and CloudWatch Logs correlation",
+          "url": "https://docs.aws.amazon.com/xray/latest/devguide/xray-services.html"
+        }
+      ]
+    },
+    {
+      "id": "obs013",
+      "scenario": "A team wants to detect ANOMALIES in CloudWatch metrics automatically without manually defining thresholds for every metric (some metrics have weekly seasonality, some have growth trends, some are noisy by nature).",
+      "question": "Which AWS feature provides AUTOMATIC anomaly detection on CloudWatch metrics?",
+      "choices": [
+        "Amazon Lookout for Metrics \u2014 Lookout's MetricSet integration with CloudWatch as a data source provides anomaly detection on CloudWatch metrics with the same ML model as CloudWatch anomaly detection but with cross-account aggregation for centralized monitoring",
+        "CloudWatch anomaly detection \u2014 for any metric, enable anomaly detection and CloudWatch builds an ML model of expected behavior using up to 14 days of training data, including seasonality (hourly, daily, weekly patterns). Anomaly detection bands are visualized on graphs; alarms can fire on band breaches with sensitivity tuning. Useful for metrics that vary with load patterns where a static threshold would be wrong",
+        "Both A and B fit: A (CloudWatch anomaly detection) for per-metric anomaly with cheap, simple integration into existing alarms. B (DevOps Guru) for multi-signal account-wide ML-based anomaly detection that correlates across CloudWatch + CloudTrail + service-specific signals. Choose A when you have specific metrics to monitor; B for broader operational anomaly across many services",
+        "Amazon DevOps Guru \u2014 applies ML to CloudWatch metrics, CloudTrail events, and other operational data across the AWS account; identifies operational anomalies; root-causes them via correlation; recommends remediation. Goes beyond per-metric anomaly to multi-signal anomaly detection across services"
+      ],
+      "correct": 2,
+      "explanation": "Both CloudWatch anomaly detection and DevOps Guru are real AWS-managed anomaly detection capabilities; they have different scopes.\n\nCloudWatch anomaly detection:\n\u2022 Per-metric ML model (uses up to 14 days of history)\n\u2022 Models seasonality (hourly, daily, weekly cycles)\n\u2022 Bands visible on graphs; alarms on band breaches\n\u2022 Tuneable sensitivity\n\u2022 Cheap (per-metric anomaly detection cost)\n\u2022 Scope: one metric at a time\n\nDevOps Guru:\n\u2022 Account-wide ML across CloudWatch metrics, CloudTrail events, and service-specific signals\n\u2022 Multi-signal anomaly: 'this combination of metrics changing together is unusual'\n\u2022 Generates 'insights' with root-cause hypotheses and remediation recommendations\n\u2022 Higher cost (per-resource analyzed)\n\u2022 Scope: services and applications across the account\n\nThe principled answer (C) recognizes both fit different needs and explains the tradeoff.\n\nA alone: only addresses single-metric anomaly.\nB alone: more comprehensive but more expensive and may not be the right fit for narrowly-scoped anomaly use cases.\nD: Lookout for Metrics is a real service but it's positioned for BUSINESS metrics anomaly detection (revenue, inventory, ad clicks) \u2014 not infrastructure metrics. The 'CloudWatch as a data source' integration exists but the use case is different. The claim 'same ML model as CloudWatch anomaly detection' is fabricated \u2014 they're different ML approaches.",
+      "pattern": "Anomaly detection layers on AWS: CloudWatch anomaly detection (per-metric, cheap, simple) for specific metrics with seasonality. DevOps Guru (multi-signal, account-wide, ML-driven insights) for broader operational anomaly. Lookout for Metrics for business-metric anomaly (separate use case from infrastructure). For application-specific anomaly, custom ML on metrics via SageMaker is also viable. Don't conflate them.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch anomaly detection",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Anomaly_Detection.html"
+        }
+      ]
+    },
+    {
+      "id": "obs014",
+      "scenario": "A team's central security account needs to receive CloudTrail logs from all 80 organization accounts in real-time for SIEM ingestion. The current setup sends each account's logs to its own S3 bucket; the SIEM ingests from each bucket separately, which has high latency and cost.",
+      "question": "Which AWS configuration delivers organization-wide CloudTrail centralization?",
+      "choices": [
+        "AWS Config aggregator with the CloudTrail integration enabled \u2014 Config aggregator pulls CloudTrail events from all member accounts to the central account; the SIEM reads from the central Config aggregator's database for cross-account event analysis",
+        "AWS CloudTrail organization trail \u2014 created in the management account, captures events from ALL accounts in the organization automatically (no per-account trail needed), delivers to a central S3 bucket in a designated logging account with appropriate bucket policy; enable EventBridge rule to forward to SIEM for real-time analysis; supports management events, data events, and Insights events",
+        "CloudTrail Lake \u2014 managed lake for CloudTrail event storage with built-in SQL query capability; data lake automatically aggregates CloudTrail events from all organization accounts via the org-wide event data store; SIEM queries the Lake directly via Athena-compatible SQL",
+        "Both A and B fit different real-time/historical needs: A (organization trail to central S3) for SIEM ingestion via S3 events or EventBridge \u2014 real-time delivery to SIEM. B (CloudTrail Lake) for query-time analysis of historical events with built-in SQL \u2014 replaces Athena over CloudTrail S3 logs for many use cases. Many architectures use both \u2014 organization trail to S3 for SIEM, CloudTrail Lake for analyst-driven investigation"
+      ],
+      "correct": 3,
+      "explanation": "Both CloudTrail organization trail and CloudTrail Lake are real AWS features for org-wide CloudTrail centralization.\n\nOrganization trail:\n\u2022 Single trail created in management account captures all accounts' events\n\u2022 Delivers to central S3 bucket (typically in a dedicated logging account)\n\u2022 Supports EventBridge integration for real-time forwarding\n\u2022 File-based (S3 objects) \u2014 works well for SIEM ingestion via S3 event notifications or scheduled pulls\n\nCloudTrail Lake:\n\u2022 Managed event data store for CloudTrail events\n\u2022 Built-in SQL query interface (no Athena setup needed)\n\u2022 Org-wide event data stores capture from all accounts\n\u2022 Better for analyst-driven investigation\n\nIn many production architectures, BOTH are used: organization trail for SIEM/streaming ingestion to S3 + CloudTrail Lake for ad-hoc analyst queries. The principled answer is C.\n\nA alone is correct for the real-time SIEM use case but ignores Lake.\nB alone is correct for query-driven analysis but doesn't address SIEM real-time delivery as well as organization trail to S3 + EventBridge.\nD misuses Config aggregator: Config aggregates Config rule evaluations and resource configurations across accounts, NOT CloudTrail events. Config and CloudTrail are different services.",
+      "pattern": "Org-wide CloudTrail: organization trail to central S3 (typically in audit/logging account) for SIEM ingestion + CloudTrail Lake for analyst queries. Bucket policy locks down access. KMS encryption with key from logging account. EventBridge for real-time forwarding to SIEM/SOAR. Service-control policies prevent member accounts from disabling the trail. Audit Manager builds on CloudTrail for compliance evidence.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudTrail organization trail",
+          "url": "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/creating-trail-organization.html"
+        }
+      ]
+    },
+    {
+      "id": "obs015",
+      "scenario": "A platform team operates a payment service with an availability SLO of 99.9% over 30 days. They want to implement burn-rate alerting per Google's SRE book: a fast-burn alarm (1-hour window) and a slow-burn alarm (6-hour window) on the error budget, combined into a single actionable alarm to avoid alert fatigue while still catching both acute and slow degradations.",
+      "question": "Select the TWO CloudWatch features that together implement the SLO-burn-rate alerting pattern.",
+      "choices": [
+        "AWS Health events \u2014 Health publishes SLO breach events that route to EventBridge for alerting; no manual burn-rate computation needed",
+        "Amazon Managed Service for Prometheus with PromQL alerts \u2014 the only AWS-native way to compute SLO burn rate is via PromQL in AMP",
+        "Amazon CloudWatch Synthetics canaries that probe the service every minute and trigger alerts when canary success rate falls \u2014 the canary IS the SLO measurement",
+        "CloudWatch metric math expressions to compute the error rate (errors / total requests) over rolling windows used by the burn-rate alarms",
+        "CloudWatch composite alarms that combine multiple burn-rate windows (e.g., fast-burn 1h and slow-burn 6h) into a single page-on alarm \u2014 only fires when both thresholds are exceeded"
+      ],
+      "explanation": "(D) Metric math expressions compute the burn rate from raw metrics. (E) Composite alarms combine fast/slow burn windows for the canonical Google SRE-book multi-window alerting. Wrong: (C) Synthetics measures availability, not burn rate. (A) AWS Health doesn't publish customer SLO breach events. (B) AMP works but isn't the only path \u2014 CloudWatch's metric math + composite alarms handle this natively.",
+      "pattern": "SLO burn-rate alerting = CloudWatch metric math + composite alarms (fast + slow window).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch Logs subscription filters",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/Subscriptions.html"
+        }
+      ],
+      "correctMulti": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "obs016",
+      "scenario": "A team operates a critical internal API. They want to know if it's slow or unavailable from the perspective of internal callers BEFORE customers complain. The API is internal-VPC-only, so external probes don't work. Calls to it come from various microservices over a 24-hour pattern.",
+      "question": "Which AWS feature ENABLES internal-VPC synthetic monitoring?",
+      "choices": [
+        "Amazon API Gateway with the SelfMonitor flag enabled \u2014 API Gateway probes its own backend periodically and reports availability metrics to CloudWatch; covers internal APIs without external probing infrastructure",
+        "AWS PrivateLink with the EndpointMonitoring feature \u2014 PrivateLink endpoints automatically monitor target service availability and report metrics to CloudWatch; provides synthetic monitoring without canaries",
+        "CloudWatch RUM with internal-network mode \u2014 RUM agents on internal application servers report API call performance from the internal callers' perspective; the AWS-recommended pattern for internal API monitoring",
+        "CloudWatch Synthetics canaries with VPC configuration \u2014 canaries can run inside a VPC subnet (similar to Lambda VPC config), accessing internal endpoints not reachable from the public internet; configure canary scripts to call the internal API on schedule, capture latency/availability/response content; runs as a Lambda under the hood with VPC ENIs"
+      ],
+      "correct": 3,
+      "explanation": "CloudWatch Synthetics with VPC configuration is the canonical answer.\n\nA correctly describes:\n\u2022 Synthetics canaries can be configured with VPC settings (subnet, security group)\n\u2022 Under the hood, canaries are Lambda functions; VPC config attaches the Lambda's ENI to the VPC's subnet\n\u2022 Canary scripts (Node.js or Python) call the internal endpoint as configured\n\u2022 Captures latency, availability, screenshots (for browser canaries), response content matching\n\u2022 Runs on schedule (1-min minimum)\n\u2022 Standard CloudWatch metric integration for alerts\n\nB misuses RUM. RUM is for REAL USER monitoring \u2014 JavaScript snippet in browsers reporting actual user experience. There's no 'internal-network mode' for RUM that captures internal API caller perspective. RUM is browser-side, not server-side.\n\nC invents 'EndpointMonitoring feature' for PrivateLink. PrivateLink establishes private connectivity between VPCs and AWS services or partner services; it doesn't perform synthetic health probing.\n\nD invents 'SelfMonitor flag' for API Gateway. API Gateway publishes operational metrics (request count, latency, errors) but doesn't probe its own backend.",
+      "pattern": "Synthetic monitoring: CloudWatch Synthetics canaries (browser or API canaries, public OR VPC-internal). VPC-attached canaries for internal endpoints. Pair with RUM for real user perspective (different signal). For multi-region external monitoring, run canaries in multiple regions and aggregate. Tune frequency (1-15 min) by criticality and cost. Canary scripts in JavaScript (Node.js) or Python.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch Synthetics in VPC",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Synthetics_Canaries_VPC.html"
+        }
+      ]
+    },
+    {
+      "id": "obs017",
+      "scenario": "A team uses Prometheus extensively in their on-prem environment. They're migrating workloads to EKS and want to keep their existing Prometheus + Grafana investment (custom dashboards, alerting rules, PromQL knowledge) but offload the operational burden of running Prometheus and Grafana servers.",
+      "question": "Which AWS services REPLACE the operational burden while preserving Prometheus + Grafana ecosystem?",
+      "choices": [
+        "Amazon CloudWatch Container Insights with Prometheus compatibility mode \u2014 Container Insights' Prometheus mode accepts standard Prometheus scrape endpoints and provides PromQL-compatible queries; Grafana dashboards can switch from on-prem Prometheus to CloudWatch with minimal changes by updating the data source URL while keeping all queries unchanged",
+        "AWS App Mesh with Prometheus integration \u2014 App Mesh's Envoy sidecars expose Prometheus metrics natively, scraped by the AWS-managed mesh control plane and queryable via the Mesh observability console with PromQL support. The mesh control plane absorbs the operational burden of Prometheus and provides equivalent query semantics",
+        "Amazon Managed Service for Prometheus (AMP) \u2014 Prometheus-compatible managed service: PromQL-compatible query API, remote-write ingestion endpoint that existing Prometheus servers can write to (or scrape directly via AWS-managed scrapers), high-cardinality storage; combine with Amazon Managed Grafana (AMG) \u2014 managed Grafana with AWS auth integration, AMP and CloudWatch as native data sources; existing Grafana dashboards and alerts work directly with AMP/AMG",
+        "Amazon Timestream \u2014 Timestream is the AWS time-series database with Prometheus-compatible ingestion and PromQL query API; offers cheaper storage than AMP for the same Prometheus workload because Timestream's tiered storage model (memory + magnetic) is more efficient than AMP's high-cardinality store. PromQL queries against Timestream return identical results to native Prometheus"
+      ],
+      "correct": 2,
+      "explanation": "AMP + AMG is the canonical AWS managed Prometheus+Grafana stack.\n\nA correctly describes:\n\u2022 AMP: Prometheus-compatible managed service. Same PromQL query language. Remote-write endpoint (your existing Prometheus servers can write to AMP) or AWS-managed Prometheus collectors that scrape EKS pods directly.\n\u2022 High-cardinality optimized.\n\u2022 AMG: managed Grafana. Same Grafana UX. Native AMP and CloudWatch data sources. Integrates with AWS SSO/Identity Center for auth.\n\u2022 Existing dashboards and alert rules work directly.\n\nB misrepresents Container Insights. Container Insights uses CloudWatch metrics (not Prometheus). It DOES have Prometheus integration (since 2020) where it scrapes Prometheus endpoints and emits to CloudWatch metrics \u2014 but that converts Prometheus metrics to CloudWatch metrics. Querying is via CloudWatch (not PromQL). Existing Prometheus dashboards would need rewriting to CloudWatch metric math.\n\nC fabricates: App Mesh exposes Envoy metrics in Prometheus format (correct), but App Mesh doesn't have its own observability console with PromQL. App Mesh is being deprecated in favor of VPC Lattice anyway.\n\nD misrepresents Timestream. Timestream is a time-series database but isn't Prometheus-compatible \u2014 it has its own query language, not PromQL. AMP is the AWS-managed PromQL-compatible service.",
+      "pattern": "Prometheus ecosystem on AWS: AMP for managed Prometheus (PromQL, remote-write, AWS-managed scrapers). AMG for managed Grafana (AMP + CloudWatch + many other data sources). Existing Prometheus skills and dashboards transfer directly. For lighter use, CloudWatch Container Insights with Prometheus integration (converts to CloudWatch metrics \u2014 different query model). Choose by ecosystem investment: existing Prometheus shop = AMP+AMG; CloudWatch-native shop = Container Insights.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Managed Service for Prometheus",
+          "url": "https://docs.aws.amazon.com/prometheus/latest/userguide/what-is-Amazon-Managed-Service-Prometheus.html"
+        }
+      ]
+    },
+    {
+      "id": "obs018",
+      "scenario": "A regulated company needs an audit-ready record of every administrative API call across 60 AWS accounts: who did it, when, from which IP, what was the request and the response. Investigations sometimes go back 2-3 years. The current setup retains CloudTrail logs in S3 for 1 year only.",
+      "question": "Which approach SATISFIES long-retention audit requirements at managed cost?",
+      "choices": [
+        "AWS Audit Manager with CloudTrail evidence collection \u2014 Audit Manager retains CloudTrail-derived evidence for compliance frameworks for the lifetime of the framework subscription, satisfying audit requirements without separate S3 retention configuration",
+        "Both A and B fit different cost/access patterns: A (S3 + Lifecycle to Glacier Deep Archive) for cheapest cold storage when investigations are rare and you can tolerate retrieval delays of hours; B (CloudTrail Lake) for higher-cost-per-GB but query-anytime access \u2014 choose by investigation frequency. Production architectures often combine: hot data in Lake (recent 90 days), cold archive in S3+Glacier",
+        "CloudTrail Lake event data store with 7-year retention \u2014 CloudTrail Lake supports up to 10 years of event retention managed by AWS; built-in SQL query interface eliminates need for Athena; pay per GB stored; can ingest from organization-wide CloudTrail",
+        "Organization CloudTrail trail to a central S3 bucket with: S3 Object Lock in Compliance mode (immutable for retention period), S3 Lifecycle transitioning logs from Standard \u2192 Standard-IA (after 30 days) \u2192 Glacier Flexible Retrieval (after 90 days) \u2192 Glacier Deep Archive (after 365 days) for cost-optimized long retention; KMS encryption with key from logging account; bucket policy restricting access; Athena queries via Glue Catalog for investigation"
+      ],
+      "correct": 1,
+      "explanation": "Both S3+Glacier lifecycle and CloudTrail Lake are valid approaches with different cost/access trade-offs.\n\nS3 + Lifecycle (D):\n\u2022 Cheapest long-term storage (Glacier Deep Archive ~$0.001/GB-month)\n\u2022 Athena queries possible (over Glue Catalog)\n\u2022 Retrieval delay for Glacier-tier data (minutes to 12 hours depending on tier)\n\u2022 Object Lock Compliance mode for tamper resistance\n\u2022 Most cost-efficient for 'archive and rarely query'\n\nCloudTrail Lake (C):\n\u2022 Managed event data store with built-in SQL\n\u2022 No Athena/Glue setup\n\u2022 Up to 10-year retention managed by AWS\n\u2022 Higher per-GB cost than S3+Glacier\n\u2022 Query latency in seconds (no Glacier-style retrieval delay)\n\u2022 Best for 'query frequently for compliance investigations'\n\nThe principled answer (B) recognizes both fit and explains the trade-off. Many real architectures use both: Lake for recent (90 days hot), S3+Glacier for archive (older).\n\nA alone is correct for cheapest storage but ignores the Lake option.\nB alone is correct for query-anytime but more expensive at scale.\nD misrepresents Audit Manager. Audit Manager is for compliance evidence collection (mapping AWS controls to compliance frameworks like SOC 2, HIPAA), not for long-term raw event retention. It generates compliance evidence reports, not audit-ready event archives.",
+      "pattern": "Long-retention audit data: S3 + Lifecycle to Glacier Deep Archive (cheapest, queryable via Athena, retrieval delays for tiered data). CloudTrail Lake (managed, queryable, more expensive). Layered approach common: hot data in Lake (recent), archive in S3+Glacier. Object Lock Compliance mode for immutability. Athena over Glue Catalog for analytics on archived events. Audit Manager for control-framework evidence (different layer, different purpose).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudTrail Lake",
+          "url": "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-lake.html"
+        }
+      ]
+    },
+    {
+      "id": "obs019",
+      "scenario": "A team's API Gateway-fronted Lambda backend has variable performance: some endpoints are consistently fast, others occasionally slow. The team wants to identify WHICH endpoints contribute most to latency and which have the worst tail latency, to prioritize optimization work.",
+      "question": "Which CloudWatch metric/feature provides per-endpoint latency percentile breakdown?",
+      "choices": [
+        "API Gateway emits per-method (per-route + HTTP method) metrics including Count, Latency, IntegrationLatency, 4XXError, 5XXError. Use CloudWatch Metric Math with PERCENTILE() statistics (p50, p95, p99) per method dimension to view tail latency per endpoint. CloudWatch dashboards with metrics-by-method visualization. For deeper analysis, X-Ray traces capture per-endpoint span breakdowns (Lambda execution time, downstream call time)",
+        "Configure API Gateway Access Logs to CloudWatch Logs with the $context.responseLatency field; query via Logs Insights with stats commands to compute per-endpoint percentiles; this is more accurate than CloudWatch metrics because it includes every individual request",
+        "AWS X-Ray service map exclusively \u2014 X-Ray's service map is the only source for per-endpoint latency breakdowns because API Gateway's CloudWatch metrics aggregate across all endpoints",
+        "CloudWatch Application Insights for API Gateway \u2014 applies ML to API Gateway logs and metrics, identifies the slow endpoints automatically, surfaces them in the Application Insights dashboard with per-endpoint p95/p99 breakdowns"
+      ],
+      "correct": 0,
+      "explanation": "API Gateway emits per-method metrics natively, dimensioned by route/method.\n\nA correctly describes:\n\u2022 API Gateway CloudWatch metrics: Count, Latency, IntegrationLatency, 4XXError, 5XXError\n\u2022 Dimensions: ApiId, Stage, Resource (route), Method (HTTP method)\n\u2022 Use PERCENTILE() statistic for p50/p95/p99 calculations per method dimension\n\u2022 Metric Math for derived metrics (e.g., error rate)\n\u2022 X-Ray traces for span-level breakdown (Lambda time vs downstream call time)\n\nB exaggerates Application Insights. Application Insights does provide ML-based pattern recognition for some applications and surfaces problems, but it's not 'the' tool for per-endpoint percentile breakdown. Standard CloudWatch metrics with proper dimensioning answer this.\n\nC's claim that 'API Gateway CloudWatch metrics aggregate across all endpoints' is wrong. Method-dimensioned metrics give per-endpoint breakdown directly. X-Ray IS useful for span-level analysis but isn't the only source for per-endpoint latency.\n\nD's approach (Logs Insights over access logs) does work and IS more granular, but it's MORE expensive and slower than per-method metrics with percentiles. Logs Insights queries scan logs; metrics with percentile statistic are pre-aggregated. For routine dashboards, metrics are right; for ad-hoc deep investigation, logs work.",
+      "pattern": "API Gateway observability: per-method metrics with percentile statistics (p50/p95/p99). Dashboards by route+method. X-Ray for span-level (Lambda runtime vs downstream call time). Access logs for per-request analysis when investigating outliers. Application Signals for SLO-level golden signals on the entire API. Use the right granularity for the question; don't query raw logs for what metrics already aggregate.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "API Gateway CloudWatch metrics",
+          "url": "https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-metrics-and-dimensions.html"
+        }
+      ]
+    },
+    {
+      "id": "obs020",
+      "scenario": "A team's CloudWatch costs are dominated by metrics: many custom metrics with high cardinality (per-user, per-session dimensions), rapidly approaching $10K/month. Investigation shows much of the cardinality comes from emitting individual metrics for each unique user and session via PutMetricData calls.",
+      "question": "Which approaches REDUCE custom-metric cost while preserving useful observability?",
+      "choices": [
+        "Replace PutMetricData calls with embedded metric format (EMF) \u2014 emit metrics as part of structured CloudWatch Logs entries; CloudWatch automatically extracts metrics from logs; cost moves from per-PutMetricData (priced per metric per call) to per-log-ingestion (priced per GB). For high-cardinality custom metrics, EMF is dramatically cheaper. Also: rethink dimension cardinality (do you really need per-user metrics? often per-tier or per-cohort gives the insight at lower cost)",
+        "Switch to CloudWatch Custom Metrics 'Compressed' tier \u2014 Compressed metrics charge 50% less per metric in exchange for lower resolution (5-minute datapoints instead of 1-minute); ideal for high-cardinality use cases. The Compressed tier is selected per metric via the StorageClass parameter on PutMetricData",
+        "Configure CloudWatch Metric Streams to S3 with Parquet conversion, then delete the original metrics from CloudWatch; query via Athena for ad-hoc metric analysis at S3 storage cost rather than CloudWatch metric cost. The streamed-then-deleted pattern keeps the metrics queryable while removing the per-metric monthly charge from CloudWatch",
+        "Use CloudWatch Logs metric filters to extract metrics from existing application logs; metric filters create custom metrics at no additional CloudWatch metric cost because the source logs are already paid for. The metric filter only adds a small per-pattern-match charge while eliminating the per-metric ingestion fee"
+      ],
+      "correct": 0,
+      "explanation": "Working the cost driver: high-cardinality custom metrics from PutMetricData calls.\n\nA correctly identifies two real cost levers:\n\u2022 EMF (Embedded Metric Format): emit structured logs with metric definitions; CloudWatch auto-extracts metrics from logs at ingestion time. Cost moves from PutMetricData billing (per-metric, per-call) to log ingestion billing (per GB ingested). For high-cardinality custom metrics, EMF can be 10x+ cheaper.\n\u2022 Cardinality rethinking: per-user/per-session dimensions explode cardinality. Often the actual operational question can be answered by per-cohort, per-tier, or per-region dimensions \u2014 same insight, fraction of the cost.\n\nB invents 'Compressed tier' for CloudWatch Custom Metrics \u2014 that's not a real option. Custom metrics have standard resolution (1-min) and high resolution (1-second, more expensive); no 'compressed' tier.\n\nC misuses Metric Streams. Metric Streams export metrics to S3/third-party for analysis but you're STILL paying for the metrics in CloudWatch (Metric Streams adds a streaming cost on top). It doesn't replace per-metric cost.\n\nD partially right: metric filters DO extract metrics from logs without separate PutMetricData calls. BUT the claim 'no additional CloudWatch metric cost' is wrong \u2014 metric filters create CloudWatch custom metrics that are billed normally per metric. The cost win is avoiding PutMetricData API call costs. EMF is the cleaner pattern with similar economics.",
+      "pattern": "CloudWatch metric cost optimization: EMF for high-volume custom metrics (log-based ingestion vs per-metric PutMetricData), reduce cardinality (do you need per-user or per-cohort?), avoid high-resolution metrics unless needed, use Metric Streams to export to S3 for cost-conscious historical analysis (alongside, not replacing). For very-high-cardinality with per-event detail, structured logs + Logs Insights or CloudWatch Application Signals with proper dimensions.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "CloudWatch embedded metric format",
+          "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Embedded_Metric_Format.html"
+        }
+      ]
+    }
+  ]
+}

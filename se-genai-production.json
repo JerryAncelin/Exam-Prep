@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "cluster": "GenAI in Production",
+    "id": "genai-production",
+    "difficulty": "expert",
+    "description": "Bedrock foundation models, Knowledge Bases (RAG), Agents, Guardrails, prompt caching, custom models, vector stores, and production patterns for generative AI workloads."
+  },
+  "questions": [
+    {
+      "id": "gai001",
+      "scenario": "A company wants to build a customer-support assistant grounded in 12,000 internal product PDF manuals. The assistant must answer with citations to source documents, refresh when manuals are updated, and not require the team to manage a vector database. Latency target is 2-4 seconds per response.",
+      "question": "Which Bedrock-based architecture meets these requirements with the least operational overhead?",
+      "choices": [
+        "Amazon Kendra index with the PDFs as a data source; for each user query, call Kendra Retrieve and pass results into Bedrock InvokeModel for generation.",
+        "Amazon Bedrock Knowledge Bases with the documents in S3 and a managed Amazon OpenSearch Serverless vector collection (default option) \u2014 Knowledge Bases handles ingestion, chunking, embedding, retrieval, and generation with citations through the RetrieveAndGenerate API.",
+        "Amazon Q Business with the PDFs ingested as a data source; Q Business handles retrieval and generation internally.",
+        "Self-hosted Amazon OpenSearch with a Lambda function that chunks PDFs, calls Titan Embeddings, indexes vectors, and at query time calls Bedrock InvokeModel with the retrieved chunks in the prompt."
+      ],
+      "correct": 1,
+      "explanation": "Bedrock Knowledge Bases with managed OpenSearch Serverless removes operational overhead \u2014 ingestion, chunking, embedding, vector store, retrieval, and citation-bearing generation are all managed. RetrieveAndGenerate returns answer + source citations natively. Option D is build-and-maintain. Option A with Kendra + Bedrock is viable but Kendra is a different service tier (more expensive) and you still wire generation. Option C \u2014 Q Business is a higher-level enterprise assistant SaaS; can fit but is broader/heavier than required and licensed per-user.",
+      "pattern": "Managed RAG with citations + low ops = Bedrock Knowledge Bases with managed vector store.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Bedrock Knowledge Bases",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base.html"
+        }
+      ]
+    },
+    {
+      "id": "gai002",
+      "scenario": "A regulated bank deploys a Bedrock-based chat assistant. Compliance requires (1) blocking PII leakage in outputs, (2) blocking harmful or off-topic queries before they reach the model, (3) blocking responses that contradict approved language about the bank's products, and (4) audit logging of every block decision.",
+      "question": "Select the TWO Bedrock features that together enforce the bank's content safety requirements (PII blocking, off-topic blocking, response grounding, audit).",
+      "choices": [
+        "CloudWatch Logs and CloudTrail logging of every Bedrock InvokeModel call, with Guardrails decisions logged as part of the invocation events for the audit requirement",
+        "Amazon Comprehend pre-call to detect PII and toxic language; reject before InvokeModel, then rely on prompt engineering for off-topic and product-language blocking",
+        "Bedrock prompt templates that include 'do not output PII or off-topic content' system messages \u2014 the model self-enforces the policies based on the system prompt instructions",
+        "Amazon Bedrock Guardrails with content filters (harmful content), denied topics (off-topic blocking), sensitive information filters (PII), and contextual grounding checks \u2014 single policy layer covering all four content controls",
+        "Amazon Macie scanning prompts and responses for PII; AWS WAF rules for off-topic queries; CloudWatch Logs for audit log retention"
+      ],
+      "explanation": "(D) Guardrails is Bedrock's policy layer \u2014 content filters + denied topics + sensitive-information filters + contextual grounding cover all four content requirements. (A) CloudWatch Logs/CloudTrail capture Guardrails block decisions for audit, completing the audit log requirement. Wrong: (B) Comprehend + prompt engineering doesn't enforce contextual grounding without significant custom work. (E) Macie is for S3-resident data PII discovery, not real-time inference content control. (C) Relying on the model's self-policing is unreliable for regulated workloads.",
+      "pattern": "GenAI safety + audit = Bedrock Guardrails (4-policy) + CloudWatch/CloudTrail logging.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Bedrock Guardrails",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html"
+        }
+      ],
+      "correctMulti": [
+        0,
+        3
+      ]
+    },
+    {
+      "id": "gai003",
+      "scenario": "A company is rolling out a Bedrock-powered support assistant to production with predictable steady-state demand of about 12 requests/second to Anthropic Claude. They want lowest cost per token AND committed latency, accepting the tradeoff that the throughput is fixed.",
+      "question": "Which Bedrock invocation mode fits?",
+      "choices": [
+        "Bedrock On-Demand invocation \u2014 scales automatically with demand and only charges per token consumed.",
+        "Bedrock with prompt caching enabled and large cached prefixes \u2014 caching is cheaper than provisioned throughput for steady demand.",
+        "Bedrock Batch Inference \u2014 submit many requests as a batch job and receive results at a discount over real-time.",
+        "Provisioned Throughput in Bedrock \u2014 purchase model units that give committed throughput at a discounted per-token rate compared to on-demand."
+      ],
+      "correct": 3,
+      "explanation": "Provisioned Throughput in Bedrock provides committed model capacity (model units) at discounted per-token rates and gives latency predictability \u2014 the right fit for predictable steady-state production. Option D's On-Demand has no commitment but no discount. Option C's Batch Inference is for asynchronous/offline workloads where latency is not interactive. Option B's prompt caching reduces cost for repeated long prefixes but does not give committed latency or replace Provisioned Throughput.",
+      "pattern": "Bedrock for predictable steady demand with discount + committed latency = Provisioned Throughput.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Bedrock Provisioned Throughput",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prov-throughput.html"
+        }
+      ]
+    },
+    {
+      "id": "gai004",
+      "scenario": "A team builds a Bedrock-powered agent that can take actions: query an order DB, call a refund API, and send an email. Requirements: (1) the agent decides which action to call and with what arguments, (2) the agent's reasoning steps are visible/auditable, (3) actions are bounded to a schema (no free-form API calls), (4) team wants minimal custom code.",
+      "question": "Which Bedrock feature implements this?",
+      "choices": [
+        "Amazon Q Developer with custom plugins for each action; users interact via Q Developer's chat UI.",
+        "Bedrock InvokeModel with function-calling style prompts \u2014 supply tool descriptions in the prompt and parse the model's text output to extract function calls.",
+        "Amazon Bedrock Agents \u2014 define action groups (each with an OpenAPI schema and a Lambda fulfillment function); the agent reasons over user intent and invokes actions, with reasoning trace exposed for audit.",
+        "AWS Step Functions express workflows with one Lambda per action; the Lambda calls Bedrock InvokeModel between steps to determine the next step."
+      ],
+      "correct": 2,
+      "explanation": "Bedrock Agents is the managed agent framework: action groups with OpenAPI schemas, Lambda fulfillment, reasoning trace, knowledge-base integration. Schema-bounded actions with audit-visible reasoning are exactly the use case. Option B (build-it-yourself function calling) is a build path. Option C is workable but lower-level \u2014 building agent semantics manually. Option D's Q Developer is an AWS-internal coding/operator assistant \u2014 not a customer-facing agent platform.",
+      "pattern": "Schema-bounded LLM agent with action groups + audit trace = Bedrock Agents.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Bedrock Agents",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/agents.html"
+        }
+      ]
+    },
+    {
+      "id": "gai005",
+      "scenario": "A team uses Bedrock for an assistant where most user requests share a long, identical system prompt (~8,000 tokens of policy and tool descriptions) and only the user-specific portion varies. They want to reduce per-request cost.",
+      "question": "Which Bedrock feature directly reduces cost for this access pattern?",
+      "choices": [
+        "Prompt caching on Bedrock \u2014 cache the long static prefix; subsequent calls referencing the same cached prefix are billed at a reduced cached-input rate and have lower latency.",
+        "Compress the system prompt with gzip and pass it as a base64 string in InvokeModel \u2014 Bedrock decompresses and bills only the compressed token count.",
+        "Move the long system prompt to a Bedrock Knowledge Base and let the agent retrieve it as context per request.",
+        "Use Bedrock Provisioned Throughput, which automatically deduplicates repeated prefixes across requests at the infrastructure level."
+      ],
+      "correct": 0,
+      "explanation": "Prompt caching is exactly designed for this \u2014 long, repeated prompt prefixes are cached so subsequent calls within the cache TTL pay a much lower input rate, plus reduced TTFT latency. Option A is wrong: Provisioned Throughput gives committed capacity but does not deduplicate prompts. Option B is fictional \u2014 Bedrock does not have a 'gzip-compressed prompt' billing mode. Option C \u2014 moving a system prompt into a Knowledge Base inverts the use case (KBs are for grounding documents, not system prompts).",
+      "pattern": "Long shared prefix across requests = Bedrock prompt caching.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Prompt caching in Amazon Bedrock",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+        }
+      ]
+    },
+    {
+      "id": "gai006",
+      "scenario": "A company's GenAI assistant must answer questions grounded in 50,000 enterprise documents with strict requirement: never fabricate a fact not present in the retrieved context. If the retrieved context does not support the question, the assistant must reply 'I don't have information on that' rather than guess.",
+      "question": "Select the TWO Bedrock features that together enforce strict grounding (no hallucination, refuse if context is insufficient).",
+      "choices": [
+        "Bedrock Knowledge Bases with the model parameter mode: factual \u2014 this Bedrock parameter forces strict grounding by configuration",
+        "Self-hosted RAG with a custom post-processing function that string-matches the response against retrieved chunks and rejects mismatches",
+        "Bedrock Knowledge Bases with temperature set to 0 \u2014 temperature 0 prevents the model from generating any content not in the retrieved chunks",
+        "Bedrock Knowledge Bases \u2014 managed retrieval that returns relevant chunks from the indexed documents at query time, providing the retrieved context that the response must be grounded in",
+        "Bedrock Guardrails contextual grounding check \u2014 evaluates whether the response is grounded in the provided source context and rejects responses that aren't supported by the retrieved chunks"
+      ],
+      "explanation": "(D) Knowledge Bases provides the retrieval layer with the source-context citations. (E) Guardrails contextual grounding check rejects responses that drift from the retrieved context \u2014 answer-relevance is the second sub-check in the same Guardrail. Together they enforce strict grounding. Wrong: (C) Temperature 0 reduces variance but doesn't prevent hallucination. (A) There is no 'mode: factual' parameter in Bedrock. (B) String-matching is brittle and misses paraphrased fabrications.",
+      "pattern": "Strict RAG grounding = Knowledge Bases (retrieval) + Guardrails contextual grounding check.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Bedrock Guardrails contextual grounding",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-contextual-grounding-check.html"
+        }
+      ],
+      "correctMulti": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "gai007",
+      "scenario": "A team has historical chat transcripts (15,000 high-quality customer service exchanges) and wants the model's tone and domain language to match. The base model is already capable; the goal is to fine-tune its style and product knowledge from the transcripts.",
+      "question": "Select the TWO Bedrock options that can produce a custom model from this data.",
+      "choices": [
+        "Bedrock fine-tuning (model customization) for a supported base model \u2014 supply a JSONL training file in S3 and Bedrock produces a custom model that requires Provisioned Throughput to invoke.",
+        "Bedrock prompt caching \u2014 cache a long set of style examples to influence tone for each request.",
+        "Bedrock Knowledge Bases \u2014 embed the transcripts so they are retrieved at query time and influence tone via in-context examples.",
+        "Bedrock continued pre-training for a supported base model \u2014 for unstructured domain text without prompt-completion pairs.",
+        "Bedrock Guardrails with style policies \u2014 define style rules and Guardrails will reshape model outputs to match."
+      ],
+      "correctMulti": [
+        0,
+        3
+      ],
+      "explanation": "(A) Bedrock fine-tuning takes prompt-completion pairs in JSONL \u2014 exactly suited for customer-service exchanges. (D) Bedrock continued pre-training is the option for unstructured domain text; either approach legitimately produces a custom model from the transcripts depending on data formatting. Wrong: (C) Knowledge Bases retrieve facts; they do not modify the model's tone \u2014 at best you provide examples in-context, which is not 'producing a custom model'. (E) Guardrails enforce policy boundaries \u2014 they do not learn style. (B) Prompt caching only affects cost/latency of repeated prefixes; not a customization mechanism.",
+      "pattern": "Custom Bedrock model: fine-tuning (paired data) or continued pre-training (unstructured).",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Custom models in Amazon Bedrock",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/custom-models.html"
+        }
+      ]
+    },
+    {
+      "id": "gai008",
+      "scenario": "A team needs to maintain a vector store of 8 million document chunk embeddings for a RAG application. Requirements: (1) sub-100ms vector similarity search at p95, (2) hybrid search (vector + keyword), (3) Bedrock Knowledge Bases compatibility, (4) lowest operational overhead.",
+      "question": "Which vector store fits best?",
+      "choices": [
+        "Amazon DynamoDB with vector-typed attributes \u2014 supports vector similarity via an in-built kNN index.",
+        "Amazon ElastiCache for Redis with the RedisSearch module providing vector similarity.",
+        "Amazon Aurora PostgreSQL with the pgvector extension \u2014 supports vector indexes and SQL hybrid queries, integrates with Bedrock Knowledge Bases.",
+        "Amazon OpenSearch Serverless vector engine \u2014 supports kNN vector search, hybrid search, integrates natively with Bedrock Knowledge Bases as a managed vector store option."
+      ],
+      "correct": 3,
+      "explanation": "OpenSearch Serverless vector engine is the AWS-managed vector store that pairs natively with Bedrock Knowledge Bases (the default option), supports hybrid (vector + keyword) search, and meets sub-100ms p95 at this scale with low operational overhead. Option C Aurora PostgreSQL with pgvector is a valid Knowledge Base vector store option, but has more operational overhead than serverless and pgvector hybrid search is more limited. Option A is wrong \u2014 DynamoDB does not have a built-in vector kNN index. Option B \u2014 ElastiCache Redis with RedisSearch is not a Bedrock Knowledge Bases supported vector store.",
+      "pattern": "Managed Bedrock-compatible vector store with hybrid search = OpenSearch Serverless vector engine.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Vector store options for Knowledge Bases",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base-setup.html"
+        }
+      ]
+    },
+    {
+      "id": "gai009",
+      "scenario": "A multi-tenant SaaS app calls Bedrock on behalf of each customer. Requirement: each customer's prompts and completions must be tagged with the customer ID for chargeback and audit, and one customer's misuse must not consume another customer's per-tenant budget.",
+      "question": "Which combination implements this?",
+      "choices": [
+        "Bedrock application inference profiles per tenant \u2014 each profile gets a tenant tag; tenant traffic is routed via the profile, enabling per-tenant CloudWatch metrics, CUR allocation, and budget tracking.",
+        "Send tenant ID in a custom HTTP header on each InvokeModel request \u2014 Bedrock includes the header value in CloudWatch metrics dimensions.",
+        "Run a separate Bedrock model copy per tenant via Provisioned Throughput, isolating cost.",
+        "Tag the IAM role used to call Bedrock with the tenant ID \u2014 Bedrock automatically copies the role tags onto each invocation for per-tenant billing."
+      ],
+      "correct": 0,
+      "explanation": "Application inference profiles in Bedrock are designed for multi-tenant attribution: create a profile that wraps a model (often cross-region for capacity), tag the profile per tenant, and tenant traffic invoked via the profile is attributed in CloudWatch and CUR. Option D is wrong \u2014 IAM role tags are not automatically copied to Bedrock invocation billing dimensions. Option C \u2014 Provisioned Throughput per tenant works for isolation but is enormously expensive when you have many tenants. Option B \u2014 Bedrock does not surface custom request headers as CloudWatch dimensions.",
+      "pattern": "Multi-tenant Bedrock attribution = application inference profiles with tenant tags.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Application inference profiles",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles.html"
+        }
+      ]
+    },
+    {
+      "id": "gai010",
+      "scenario": "A Bedrock-based assistant intermittently sees ThrottlingExceptions during demand spikes despite the workload being at the model's account-level on-demand quota. The team wants to sustain higher throughput without sacrificing ability to burst occasionally beyond steady demand, and accepts cross-region routing.",
+      "question": "Which configuration helps?",
+      "choices": [
+        "Reduce response token limits to less than 100 tokens \u2014 Bedrock's quota counts response tokens, so shorter responses reduce throttling.",
+        "Lower the temperature parameter to 0 \u2014 lower temperature reduces compute per request, raising effective throughput.",
+        "Use a Bedrock cross-region inference profile \u2014 cross-region inference automatically routes requests to additional regions when capacity is constrained, increasing effective throughput beyond a single region's quota.",
+        "Use the Bedrock Batch Inference API for the spiky portion \u2014 Batch handles bursts by queuing."
+      ],
+      "correct": 2,
+      "explanation": "Cross-region inference profiles transparently distribute traffic across multiple regions for the same base model, smoothing capacity constraints \u2014 exactly the right pattern when a single region is throttling. Option D \u2014 Batch is for offline workloads with hours-long latency; not appropriate for an interactive assistant. Option B is a misconception \u2014 temperature is a sampling parameter, doesn't affect compute or throughput meaningfully. Option A's premise is wrong \u2014 reducing max response tokens helps slightly but isn't the architectural answer to throttling.",
+      "pattern": "Sustained throughput beyond regional quota for Bedrock = cross-region inference profile.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Increase throughput with cross-region inference",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/cross-region-inference.html"
+        }
+      ]
+    },
+    {
+      "id": "gai011",
+      "scenario": "A Bedrock Agent fulfills tasks by calling internal APIs. The team needs the agent's Lambda fulfillment function to assume a role in a different AWS account (where the actual API lives) and the cross-account access must be auditable and least-privileged.",
+      "question": "Select the TWO requirements for the Bedrock Agent's Lambda fulfillment to call an internal API in a different AWS account, with audit and least-privilege.",
+      "choices": [
+        "Use an IAM user (not a role) in the API account, store its access keys in Secrets Manager, and the Lambda retrieves them per call",
+        "CloudTrail captures the AssumeRole event in both accounts (the source account where AssumeRole is called, and the target account where the role is assumed), providing the auditable trace",
+        "Use VPC peering between accounts and rely on network-based isolation; no IAM role assumption is needed",
+        "Configure Bedrock Agents to natively assume a cross-account role \u2014 set the cross-account role ARN on the action group and Bedrock handles the assumption",
+        "The agent's Lambda execution role uses sts:AssumeRole into a cross-account role in the API's account; the cross-account role's trust policy allows ONLY the Lambda execution role's ARN"
+      ],
+      "explanation": "(E) Cross-account access via IAM role assumption with a least-privilege trust policy is the standard AWS pattern. (B) CloudTrail in both accounts records the AssumeRole call, providing the auditable trace required. Wrong: (D) Bedrock Agents do not natively assume cross-account roles for action group APIs \u2014 the action group Lambda is in your account and the Lambda handles the cross-account call itself. (A) IAM user keys are long-lived and an anti-pattern. (C) VPC peering is network access, independent of IAM authorization \u2014 you still need authentication.",
+      "pattern": "Bedrock Agent cross-account API = Lambda assumes cross-account role + CloudTrail in both accounts.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Cross-account IAM role access",
+          "url": "https://docs.aws.amazon.com/IAM/latest/UserGuide/tutorial_cross-account-with-roles.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "gai012",
+      "scenario": "A team's Bedrock-based assistant has 14 different specialized tasks (extract entities from emails, draft a sales follow-up, summarize a meeting, classify a ticket, translate, etc.). They want consistent prompt management \u2014 versioned, A/B-testable, callable by ID, with shared variables.",
+      "question": "Which Bedrock feature is appropriate?",
+      "choices": [
+        "Hard-code prompts in the application source code; manage versioning via Git tags and deploy via CI/CD.",
+        "Amazon Bedrock Prompt Management \u2014 store prompts as versioned resources, parameterize with variables, A/B test variants, and invoke by prompt ARN with a chosen version.",
+        "Store prompts in AWS Systems Manager Parameter Store under hierarchical paths; the application fetches and substitutes variables at runtime.",
+        "Store prompts in DynamoDB with a version attribute and TTL; application fetches the active version per task."
+      ],
+      "correct": 1,
+      "explanation": "Bedrock Prompt Management is purpose-built \u2014 versioned prompts as Bedrock resources, parameterized variables, version pinning, managed at-API-level invocation. Option B with Parameter Store works but reinvents prompt management without A/B testing or version-aware Bedrock invocation primitives. Option D with DynamoDB is similar \u2014 build-and-maintain. Option A \u2014 putting prompts in source code couples them to the deploy cadence and makes A/B testing painful.",
+      "pattern": "Prompt versioning + A/B + variables on Bedrock = Bedrock Prompt Management.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Manage prompts with Amazon Bedrock",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-management.html"
+        }
+      ]
+    },
+    {
+      "id": "gai013",
+      "scenario": "A team builds a Bedrock-powered code review assistant. Each review takes 30-60 seconds for the model to process and respond. The web frontend should show partial results progressively (token-by-token) rather than wait for the complete response.",
+      "question": "Which approach delivers progressive UI updates?",
+      "choices": [
+        "Use Bedrock InvokeModel and chunk the response on the server side after it completes; deliver chunks to the client over a WebSocket on a delay.",
+        "Use Bedrock Async Inference \u2014 the response is delivered to S3 progressively and the client polls S3 for new chunks.",
+        "Use Bedrock InvokeModelWithResponseStream \u2014 the API streams tokens as they are generated; the frontend reads from a streaming endpoint (e.g., API Gateway WebSocket or HTTP streaming via Lambda response streaming).",
+        "Use Bedrock with a small model (e.g., Haiku) so the full response completes within 200ms \u2014 eliminates the need for streaming."
+      ],
+      "correct": 2,
+      "explanation": "InvokeModelWithResponseStream streams tokens as the model generates them, exactly the user experience described. Frontend uses HTTP streaming (Lambda response streaming or API Gateway WebSocket) to relay tokens. Option C fakes streaming after-the-fact and provides no actual user benefit. Option B \u2014 Async Inference does not 'deliver to S3 progressively'; it writes the final result. Option D \u2014 even Haiku takes more than 200ms for non-trivial responses; this dodges the requirement.",
+      "pattern": "Token-by-token UI = InvokeModelWithResponseStream + streaming-capable frontend transport.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "InvokeModelWithResponseStream",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModelWithResponseStream.html"
+        }
+      ]
+    },
+    {
+      "id": "gai014",
+      "scenario": "A retailer must let store managers query a 30-table operational data warehouse in natural language: 'How many returns did we have in store 412 last week vs the same week last year?'. The system must (1) generate accurate SQL against the schema, (2) execute the SQL, (3) present results, and (4) require minimal custom code.",
+      "question": "Which approach is most appropriate?",
+      "choices": [
+        "Amazon Lex with intents per question type; each intent's fulfillment Lambda runs a hard-coded SQL.",
+        "Amazon Comprehend with a custom classifier mapping question types to pre-built SQL templates.",
+        "Bedrock InvokeModel with a few-shot prompt containing the schema; parse the model's SQL output and execute against Athena; build a custom UI.",
+        "Amazon Q in QuickSight \u2014 provides natural-language Q&A over QuickSight datasets; users ask questions in plain English and Q generates and executes the query, returning visualizations."
+      ],
+      "correct": 3,
+      "explanation": "Q in QuickSight is purpose-built for NL\u2192SQL\u2192viz over registered datasets, with managed prompt engineering, schema awareness, and result display. Option C (Bedrock + Athena) works for sophisticated teams but requires building schema injection, SQL validation, execution, error handling, and UI \u2014 significant custom code. Option B is brittle: classification to pre-built templates can't handle open-ended NL queries. Option A \u2014 Lex intents with hard-coded SQL means every new question requires a new intent.",
+      "pattern": "Natural-language data warehouse Q&A with minimal code = Amazon Q in QuickSight.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Q in QuickSight",
+          "url": "https://docs.aws.amazon.com/quicksight/latest/user/quicksight-q-overview.html"
+        }
+      ]
+    },
+    {
+      "id": "gai015",
+      "scenario": "A team's Bedrock Agent must call action groups that take a long time (over 30 seconds) \u2014 e.g., generating a report. The agent's API call should not block the user waiting; instead, the agent should return immediately and the result should arrive when ready.",
+      "question": "Which Bedrock Agent capability supports this?",
+      "choices": [
+        "Bedrock Agents do not support long-running actions; the workaround is to chain multiple short actions together.",
+        "Bedrock Agents Return of Control (RoC) \u2014 the agent returns control to the calling application with the action invocation details; the application performs the long-running action asynchronously and returns the result on a subsequent invocation.",
+        "Bedrock Agents with the Action Group async flag set to true \u2014 the agent fires the action and continues, polling internally for completion.",
+        "Bedrock Agents with Lambda configured to invoke asynchronously (InvocationType: Event) \u2014 the agent fire-and-forgets the Lambda."
+      ],
+      "correct": 1,
+      "explanation": "Return of Control (RoC) is exactly designed for this \u2014 the agent identifies the action and arguments, returns to the calling application, the application performs the operation (sync or async) and on the next agent invocation passes back the result, allowing the agent to continue reasoning. This is how long-running, async, and security-sensitive actions integrate with Bedrock Agents. Option C (no such 'async flag'), Option D (fire-and-forget loses the result and breaks agent reasoning), and Option A (incorrect \u2014 RoC exists) are all wrong.",
+      "pattern": "Long-running or async actions in Bedrock Agents = Return of Control.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Return of control to the agent developer",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/agents-returncontrol.html"
+        }
+      ]
+    },
+    {
+      "id": "gai016",
+      "scenario": "A Bedrock Knowledge Base ingests documents from multiple S3 buckets. Some documents are confidential (visible only to internal employees) and others are public (visible to all customers). The same Knowledge Base is shared across both audiences. At query time, retrieved chunks must respect the user's authorization level.",
+      "question": "Select the TWO actions that together implement per-user document filtering at query time on a shared Bedrock Knowledge Base.",
+      "choices": [
+        "Run two separate Knowledge Bases \u2014 one for internal documents and one for public documents \u2014 and route the user to the right one based on authentication",
+        "At query time, pass a metadata filter on the Retrieve or RetrieveAndGenerate call that limits returned chunks based on the caller's authorization tier (internal vs external user)",
+        "Use Bedrock Guardrails to redact confidential information from responses on the way out, regardless of who is asking",
+        "Use Bedrock prompt engineering: include 'this user is/is not internal' in the system prompt and trust the model to filter retrieved chunks based on the user's tier",
+        "At ingestion time, attach metadata to each chunk indicating its access tier (e.g., visibility=internal or visibility=public), so the access tier travels with the chunk through retrieval"
+      ],
+      "explanation": "(E) Metadata attached at ingestion is the data-side prerequisite for per-user filtering. (B) The query-time metadata filter is the runtime enforcement that uses the metadata to limit chunks based on the caller's authorization. Together they implement per-user retrieval filtering. Wrong: (A) Two separate KBs is operationally heavier and not what the question asks (single shared KB). (C) Guardrails operates on output content, not on which sources are retrieved \u2014 leakage-prone. (D) Relying on the model to honor filtering instructions is unreliable for security.",
+      "pattern": "Per-user retrieval filtering = ingestion metadata + query-time metadata filter.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Filter retrieval results with Knowledge Bases",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/kb-test-config.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "gai017",
+      "scenario": "A team wants their Bedrock-based assistant to be evaluated regularly: (1) automated metrics (accuracy, robustness, toxicity) on a held-out test set, (2) human-in-the-loop side-by-side comparisons of two model variants, (3) results saved to S3 for review.",
+      "question": "Which feature meets these requirements?",
+      "choices": [
+        "AWS Step Functions orchestrating Bedrock InvokeModel + Lambda evaluators + Augmented AI for human review \u2014 the Step Functions workflow manages the test set iteration, evaluation metrics, and human review routing, with results aggregated into a final report stored in S3. This pattern provides the full evaluation pipeline as code",
+        "Amazon CloudWatch Synthetics canaries that probe the assistant with sample queries and compare against known good responses. The canary runs on a schedule, captures the model's response for each query, and compares against the baseline using a string-match or embedding-similarity metric for ongoing quality monitoring",
+        "Amazon Bedrock Model Evaluation \u2014 supports automatic evaluation jobs (metrics like accuracy, robustness, toxicity on built-in or custom datasets) and human evaluation jobs (side-by-side via private workforce or AWS-managed workforce); reports stored in S3.",
+        "Amazon SageMaker Clarify on Bedrock model outputs \u2014 Clarify generates the metrics on a sample dataset by treating Bedrock as the model under evaluation. Clarify's bias and explainability reports cover accuracy, robustness, and toxicity dimensions for any text-generating model including those served by Bedrock"
+      ],
+      "correct": 2,
+      "explanation": "Bedrock Model Evaluation is the AWS-managed feature supporting both automatic evaluation (built-in or custom datasets, metrics like accuracy / robustness / toxicity) and human evaluation jobs with side-by-side comparison via private/managed workforces, with reports in S3 \u2014 exactly the requirement. Options B/C/D all describe build-it-yourself approaches that duplicate Model Evaluation.",
+      "pattern": "Managed automatic + human side-by-side LLM evaluation = Bedrock Model Evaluation.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Model evaluation in Amazon Bedrock",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-evaluation.html"
+        }
+      ]
+    },
+    {
+      "id": "gai018",
+      "scenario": "A team must satisfy data-protection compliance: prompts and completions sent to Bedrock must not be logged or used for any AWS or model-provider training, and all data stays within their AWS account.",
+      "question": "Which is correct about Bedrock data handling?",
+      "choices": [
+        "Anthropic and other model providers receive copies of all prompts for fine-tuning their base models; opt-out requires a private link agreement with the model provider directly. The data sharing is part of the standard Bedrock terms-of-service and customers must execute provider-specific paperwork to disable it",
+        "By default, Bedrock logs all prompts and completions to a hidden CloudTrail data event for AWS quality monitoring; customers must explicitly request opt-out via AWS Support. The data events are logged in a special audit trail that's not visible in customer CloudTrail by default but is retained by AWS for service quality analysis",
+        "By default, Amazon Bedrock does not use customer prompts or model responses to train any models or share with third-party model providers; data stays in the AWS account/Region; customers can additionally opt into model-invocation logging to CloudWatch Logs or S3 if they want logs (it's off by default).",
+        "Bedrock model invocations are logged to S3 in the model provider's account by default; customers cannot disable this logging because the model provider requires it for service-level monitoring and quota enforcement. The logs include prompt content and response metadata but are not used for training"
+      ],
+      "correct": 2,
+      "explanation": "Bedrock's design is that customer data is not used for training the base models, not shared with model providers, and stays within the customer's account/Region. Model invocation logging is opt-in (off by default), going to CloudWatch Logs or S3 if enabled. Options B, C, and D all invent untrue logging/sharing behaviors that are commonly misunderstood \u2014 knowing this is exam-relevant.",
+      "pattern": "Bedrock data privacy = no training, no sharing, in-account; logging is opt-in.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Data protection in Amazon Bedrock",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/data-protection.html"
+        }
+      ]
+    },
+    {
+      "id": "gai019",
+      "scenario": "A team builds an internal coding-assistant chatbot for engineers using Bedrock. Engineers must authenticate with their corporate identity (Okta), and the assistant must respect different access tiers (junior vs senior engineers see different internal repositories and docs).",
+      "question": "Which approach delivers federated identity and per-tier authorization with the least custom code?",
+      "choices": [
+        "Use Amazon Q Developer with IAM Identity Center federation to Okta \u2014 Q Developer enforces per-user authorization and integrates with internal data sources via connectors.",
+        "Use API Gateway Lambda authorizer that decodes the Okta JWT and embeds tier-specific instructions in the Bedrock system prompt \u2014 the model self-enforces.",
+        "Use AWS WAF with rate-limiting per Okta JWT claim to enforce different access tiers based on JWT contents.",
+        "Self-host a chat UI authenticated via Cognito user pools; Cognito brokers Okta SAML; the backend Lambda calls Bedrock with hard-coded prompts that mention the user's tier."
+      ],
+      "correct": 0,
+      "explanation": "Q Developer with IAM Identity Center \u2192 Okta federation is the AWS-native identity-aware coding assistant: per-user authorization, connector model for internal data sources, and minimal custom build. Option D builds a fair amount yourself (UI, Cognito federation flow, prompt engineering) and 'mentioning the user's tier in the prompt' is unreliable for authorization. Option A confuses WAF rate-limiting with authorization. Option C \u2014 instructing the model to self-enforce based on prompt content is unsafe; access control belongs at the data-retrieval layer, not at the LLM.",
+      "pattern": "Internal coding assistant with federated identity = Amazon Q Developer + IAM Identity Center.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Amazon Q Developer",
+          "url": "https://docs.aws.amazon.com/amazonq/latest/qdeveloper-ug/what-is.html"
+        }
+      ]
+    },
+    {
+      "id": "gai020",
+      "scenario": "A company's Bedrock-based GenAI system is producing high-quality outputs but cost is becoming a problem. Investigation shows: (1) ~40% of requests are repeats of the same long prompt (similar prefix), (2) ~25% of requests are simple classification that could use a smaller model, and (3) the rest are complex reasoning that needs the largest model.",
+      "question": "Select the TWO cost optimizations that target the access patterns described.",
+      "choices": [
+        "Move the entire workload to Provisioned Throughput on the largest model \u2014 fixed cost per model unit makes per-request cost zero",
+        "Route simple classification requests to a smaller model like Claude Haiku \u2014 reduces cost on the 25% of requests that don't need the largest model's capability",
+        "Enable prompt caching for the long shared prefix \u2014 reduces input cost on the 40% of requests that repeat the same long prompt prefix",
+        "Move all classification requests to Amazon Comprehend \u2014 Comprehend is always cheaper than Bedrock for classification regardless of accuracy",
+        "Compile the prompts into a Bedrock custom model via fine-tuning \u2014 fine-tuned models are cheaper per token than base models"
+      ],
+      "explanation": "(C) Prompt caching is the right tool for repeated long prefixes \u2014 exactly the 40% access pattern. (B) Tiered model selection (smaller model for simpler tasks) is the right tool for the 25% classification subset. Wrong: (A) Provisioned Throughput is not 'zero per-request cost' \u2014 you pay the model unit hourly rate. (E) Fine-tuned Bedrock models are MORE expensive per token (require Provisioned Throughput) than base models. (D) Comprehend handles some classifications but not arbitrary text classification, and 'always cheaper' is wrong \u2014 depends on workload shape.",
+      "pattern": "GenAI cost = prompt caching for repeated prefixes + tiered model selection by complexity.",
+      "references": [
+        {
+          "type": "doc",
+          "title": "Optimize cost on Amazon Bedrock",
+          "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+        }
+      ],
+      "correctMulti": [
+        1,
+        2
+      ]
+    }
+  ]
+}
